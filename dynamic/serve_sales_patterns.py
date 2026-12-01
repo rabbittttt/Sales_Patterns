@@ -117,7 +117,7 @@ def validate_report(content, expected_digest=None):
 class Monitor:
     """A pollable state machine; only the monitor loop starts generators."""
 
-    def __init__(self, source, *, root=ROOT, calendar=None, scan_seconds=300,
+    def __init__(self, source, *, root=ROOT, calendar=None, scan_seconds=60,
                  stable_seconds=60, build_timeout_seconds=1800, clock=time.monotonic, start_process=None,
                  logger=log):
         self.source = Path(source).resolve()
@@ -452,7 +452,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=default_input_path())
     parser.add_argument("--port", type=int, default=8767)
-    parser.add_argument("--scan-seconds", type=float, default=300)
+    parser.add_argument("--scan-seconds", type=float, default=60)
     parser.add_argument("--stable-seconds", type=float, default=60)
     parser.add_argument("--build-timeout-seconds", type=float, default=1800)
     parser.add_argument("--no-open", action="store_true")

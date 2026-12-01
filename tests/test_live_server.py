@@ -115,18 +115,18 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(monitor.status()["state"], "building")
         self.assertEqual(monitor.content, old)
 
-    def test_idle_300_seconds_then_stable_60_without_another_scan_delay(self):
+    def test_idle_60_seconds_then_stable_60_without_another_scan_delay(self):
         monitor = self.ready()
         self.source.write_bytes(b"changed synthetic bytes")
-        self.tick(monitor, 360)
+        self.tick(monitor, 120)
         self.assertEqual(len(self.processes), 1)
-        self.tick(monitor, 361)
+        self.tick(monitor, 121)
         self.assertEqual(monitor.state, "waiting")
-        self.tick(monitor, 420)
+        self.tick(monitor, 180)
         self.assertEqual(len(self.processes), 1)
-        self.tick(monitor, 421)
+        self.tick(monitor, 181)
         self.assertEqual(len(self.processes), 2)
-        self.finish(monitor, 422, "updated")
+        self.finish(monitor, 182, "updated")
         self.assertEqual(monitor.state, "idle")
 
     def test_pending_write_restarts_full_quiet_window(self):
@@ -487,7 +487,7 @@ class MainTests(unittest.TestCase):
                 patch.object(live, "existing_instance", return_value=True), \
                 patch.object(live, "open_browser") as browser:
             self.assertEqual(live.main([]), 0)
-        self.assertEqual(constructor.call_args.kwargs["scan_seconds"], 300)
+        self.assertEqual(constructor.call_args.kwargs["scan_seconds"], 60)
         self.assertEqual(constructor.call_args.kwargs["stable_seconds"], 60)
         self.assertEqual(make_server.call_args.args[2], 8767)
         browser.assert_called_once_with("http://127.0.0.1:8767/")
