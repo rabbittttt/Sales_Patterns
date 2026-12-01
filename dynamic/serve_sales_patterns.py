@@ -268,16 +268,30 @@ class Monitor:
         self._last_issue = None
         self.state = state
 
+    def _calculation_revision(self):
+        # Only files used to produce the published data; web templates refresh on request.
+        files = [self.root / "static" / "analyze_sales_patterns.py", self.root / "requirements.txt"]
+        files.extend(path for path in (self.root / "core").glob("*")
+                     if path.suffix in {".py", ".json"} and path.name != "compare_schema.py")
+        digest = hashlib.sha256()
+        for path in sorted(files):
+            digest.update(path.relative_to(self.root).as_posix().encode() + b"\\0")
+            if path.exists():
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        return digest.hexdigest()
+
     def _probe(self):
-        source = probe_file(self.source)
-        return (source, probe_file(self.calendar)) if self.calendar else source
+        stat = probe_file(self.source)
+        if self.calendar:
+            stat = (stat, probe_file(self.calendar))
+        return stat, self._calculation_revision()
 
     def _signature(self):
         source = file_signature(self.source)
-        if not self.calendar:
-            return source
-        calendar = file_signature(self.calendar)
-        return FileSignature((source.stat, calendar.stat), source.digest, calendar.digest)
+        calendar = file_signature(self.calendar) if self.calendar else None
+        stat = (source.stat, calendar.stat) if calendar else source.stat
+        return FileSignature((stat, self._calculation_revision()), source.digest,
+                             calendar.digest if calendar else "")
 
     def _retry_build(self, message, now):
         self.logger(message + "；保留上次完整报告，将自动重试")

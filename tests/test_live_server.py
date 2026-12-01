@@ -130,6 +130,29 @@ class MonitorTests(unittest.TestCase):
         self.finish(monitor, 182, "updated")
         self.assertEqual(monitor.state, "idle")
 
+    def test_calculation_edit_triggers_one_stable_build_with_unchanged_excel(self):
+        monitor = self.ready()
+        template = self.root / "templates" / "patterns.css"
+        template.parent.mkdir()
+        template.write_text("body{}", encoding="utf-8")
+        self.tick(monitor, 121)
+        self.assertEqual(len(self.processes), 1)
+        rule = self.root / "core" / "report_rules.py"
+        rule.parent.mkdir()
+        rule.write_text("factor = 2", encoding="utf-8")
+        self.tick(monitor, 181)
+        self.tick(monitor, 240)
+        self.assertEqual(len(self.processes), 1)
+        self.tick(monitor, 241)
+        self.assertEqual(len(self.processes), 2)
+        old = monitor.content
+        rule.write_text("factor = 3", encoding="utf-8")
+        self.finish(monitor, 242)
+        self.assertEqual(monitor.content, old)
+        self.tick(monitor, 302)
+        self.finish(monitor, 303, "latest")
+        self.assertIn(b"latest", monitor.content)
+
     def test_pending_write_restarts_full_quiet_window(self):
         monitor = self.monitor()
         self.tick(monitor, 0)
