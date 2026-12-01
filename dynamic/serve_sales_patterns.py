@@ -36,11 +36,15 @@ def path_id(path):
     return hashlib.sha256(os.path.normcase(str(Path(path).resolve())).encode("utf-8")).hexdigest()
 
 
-def default_input_path():
-    spec = importlib.util.spec_from_file_location("sales_live_data_paths", ROOT / "core" / "data_paths.py")
+def load_core_module(name):
+    spec = importlib.util.spec_from_file_location("sales_live_" + name, ROOT / "core" / (name + ".py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.orders_input_directory(ROOT) / "鸿蒙智行销量数据汇总.xlsx"
+    return module
+
+
+def default_input_path():
+    return load_core_module("data_paths").orders_input_directory(ROOT) / "鸿蒙智行销量数据汇总.xlsx"
 
 
 class FileSignature(NamedTuple):
@@ -112,6 +116,34 @@ def validate_report(content, expected_digest=None):
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("报告与本次稳定输入不一致，保留上一版本")
     return content
+
+
+class SourcePage:
+    def __init__(self, templates):
+        self.templates = templates
+        self.render_packed = load_core_module("export_html").render_packed_html
+        self.lock = threading.Lock()
+        self.key = self.content = None
+
+    def render(self, published, version):
+        with self.lock:
+            try:
+                signature = tuple(sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size)
+                                         for p in self.templates.iterdir() if p.is_file()))
+                key = (version, signature)
+                if key != self.key:
+                    parser = _ReportParser()
+                    parser.feed(published.decode("utf-8-sig"))
+                    parser.close()
+                    if parser.count != 1:
+                        return published
+                    html = self.render_packed("".join(parser.parts), self.templates)
+                    self.content = html.encode("utf-8")
+                    self.key = key
+                return self.content
+            except (OSError, ValueError) as exc:
+                log(f"读取前端模板失败，继续使用已生成的页面：{exc}")
+                return self.content if self.key and self.key[0] == version else published
 
 
 class Monitor:
@@ -187,7 +219,7 @@ class Monitor:
             return dict(app=APP, version=self.version, state=self.state,
                         source_id=self.source_id, project_id=self.project_id)
 
-    def page(self, live_script):
+    def page(self, live_script, source_page=None):
         with self.lock:
             content, version = self.content, self.version
             placeholder = self._placeholder
@@ -195,6 +227,8 @@ class Monitor:
             content = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                        '<title>鸿蒙智行销量规律</title></head><body>'
                        f'<p role="status">{placeholder}</p></body></html>').encode("utf-8")
+        elif source_page is not None:
+            content = source_page.render(content, version)
         meta = f'<meta name="sales-patterns-live-version" content="{version or "pending"}">'.encode("utf-8")
         head = re.search(br"</head\s*>", content, re.IGNORECASE)
         position = head.start() if head else 0
@@ -392,6 +426,8 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def make_server(monitor, live_script, port):
+    source_page = SourcePage(monitor.root / "templates")
+
     class Handler(BaseHTTPRequestHandler):
         def _respond(self, head=False):
             path = urlsplit(self.path).path
@@ -400,7 +436,14 @@ def make_server(monitor, live_script, port):
                 kind, code = "application/json; charset=utf-8", 200
             elif path in ("/", "/index.html", "/" + REPORT_NAME,
                           "/" + quote(REPORT_NAME)):
-                content = monitor.page(live_script)
+                script = live_script
+                if isinstance(script, Path):
+                    try:
+                        script = script.read_text(encoding="utf-8")
+                    except OSError as exc:
+                        log(f"读取页面刷新脚本失败：{exc}")
+                        script = ""
+                content = monitor.page(script, source_page)
                 kind, code = "text/html; charset=utf-8", 200
             else:
                 content, kind, code = b"Not found", "text/plain; charset=utf-8", 404
@@ -467,7 +510,7 @@ def main(argv=None):
     url = f"http://127.0.0.1:{args.port}/"
     monitor = Monitor(source, calendar=args.calendar, scan_seconds=args.scan_seconds,
                       stable_seconds=args.stable_seconds, build_timeout_seconds=args.build_timeout_seconds)
-    script = (ROOT / "dynamic" / "live_reload.js").read_text(encoding="utf-8")
+    script = ROOT / "dynamic" / "live_reload.js"
     try:
         server = make_server(monitor, script, args.port)
     except OSError as exc:

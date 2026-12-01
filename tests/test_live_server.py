@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -384,6 +385,30 @@ class HTTPTests(unittest.TestCase):
 
     def fetch(self, path):
         return self.opener.open(self.url + path, timeout=2)
+
+    def test_reload_uses_changed_included_script_without_rebuilding_data(self):
+        templates = self.root / "templates"
+        shutil.copytree(PROJECT / "templates", templates)
+        old = report("a" * 64)
+        self.monitor._publish(old)
+        with self.fetch("") as response:
+            initial = response.read()
+        script = templates / "evidence.js"
+        script.write_text(script.read_text(encoding="utf-8") + "/* source edit */", encoding="utf-8")
+        with self.fetch("index.html") as response:
+            updated = response.read()
+        self.assertNotIn(b"/* source edit */", initial)
+        self.assertIn(b"/* source edit */", updated)
+        self.assertIn(b'"label": "synthetic"', updated)
+        self.assertEqual(self.monitor.content, old)
+        with self.fetch("api/status") as response:
+            self.assertEqual(json.load(response)["version"], hashlib.sha256(old).hexdigest())
+        script.unlink()
+        with self.fetch("") as response:
+            self.assertEqual(response.read(), updated)
+        self.monitor._publish(report("b" * 64, "new-data"))
+        with self.fetch("") as response:
+            self.assertIn(b"new-data", response.read())
 
     def test_status_contract_is_identity_only_without_input_path_or_data(self):
         with self.fetch("api/status") as response:

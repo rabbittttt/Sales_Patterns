@@ -168,6 +168,14 @@ DECODER = r"""
 
 
 def render_html(data, template_dir=None):
+    serialized = json.dumps(_packed(data), ensure_ascii=False, separators=(",", ":"), default=_json_default, allow_nan=False)
+    # User-controlled labels must never close the application/json script element.
+    serialized = serialized.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+    serialized = serialized.replace(chr(0x2028), r"\u2028").replace(chr(0x2029), r"\u2029")
+    return render_packed_html(serialized, template_dir)
+
+
+def render_packed_html(serialized, template_dir=None):
     folder = Path(template_dir) if template_dir else Path(__file__).resolve().parents[1] / "templates"
     template = (folder / "patterns.html").read_text(encoding="utf-8-sig")
     css = (folder / "patterns.css").read_text(encoding="utf-8-sig")
@@ -176,10 +184,6 @@ def render_html(data, template_dir=None):
         marker = "// include: " + name
         if marker in js:
             js = js.replace(marker, (folder / name).read_text(encoding="utf-8-sig"))
-    serialized = json.dumps(_packed(data), ensure_ascii=False, separators=(",", ":"), default=_json_default, allow_nan=False)
-    # User-controlled labels must never close the application/json script element.
-    serialized = serialized.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
-    serialized = serialized.replace(chr(0x2028), r"\u2028").replace(chr(0x2029), r"\u2029")
     replacements = {"__PATTERNS_CSS__": css, "__PATTERNS_JS__": DECODER + js, "__PATTERNS_DATA__": serialized}
     for marker in replacements:
         if template.count(marker) != 1:
