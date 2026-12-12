@@ -14,7 +14,7 @@
     <header class="topbar">
       <a class="brand" href="#overview" aria-label="鸿蒙智行销量规律分析首页">
         <span class="brand-mark" aria-hidden="true"><img alt="" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Crect%20width%3D%2224%22%20height%3D%2224%22%20rx%3D%225.25%22%20fill%3D%22%232859f5%22%2F%3E%3Cpath%20d%3D%22M3%2017%209%2011l4%204%208-10M15%205h6v6%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E"></span>
-        <span class="brand-copy"><strong>鸿蒙智行</strong><small>销量预测规律研究</small></span>
+        <span class="brand-copy"><strong>鸿蒙智行</strong><span>销量规律</span></span>
       </a>
       <nav class="main-nav topbar-nav" role="tablist" aria-label="分析页面">
         <button class="nav-item is-active" id="nav-overview" role="tab" aria-current="page" aria-selected="true" aria-controls="panel-overview" data-panel="overview">
@@ -39,7 +39,7 @@
     <aside class="sidebar" aria-label="分析筛选">
       <div class="sidebar-filters">
         <div class="sidebar-filter-head">
-          <span class="sidebar-filter-title">筛选</span>
+          <span class="sidebar-filter-title" id="compactScope">筛选</span>
           <button type="button" id="toggleFilters" class="button button-quiet mobile-filter-toggle" aria-controls="filterFields" aria-expanded="false">展开筛选</button>
           <button type="button" id="resetFilters" class="button button-quiet reset-button" aria-label="重置筛选条件" title="重置筛选条件"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a8 8 0 1 1-1 6"/><path d="M4 3v4h4"/></svg><span>重置</span></button>
         </div>
@@ -68,37 +68,30 @@
           <div id="dateError" class="field-error" role="alert" hidden></div>
         </div>
       </div>
-      <details class="sidebar-details">
-        <summary>口径说明</summary>
-        <p>小订只看小订期；留存大定与锁单分开分析。规律仅用于提出预测假设，是否有效以留出回测为准。</p>
-        <p>数据保留在本机 · 无网络请求</p>
-      </details>
     </aside>
 
     <main class="workspace" id="mainContent" tabindex="-1">
-      <section class="page-heading" aria-label="页面标题">
-        <div>
-          <div class="eyebrow visually-hidden" aria-hidden="true">SALES PATTERN LAB</div>
-          <h1 id="pageTitle" tabindex="-1">研究首页</h1>
-          <p id="pageDescription">先确认口径与样本范围，再进入规律研究、预测验证或数据证据。</p>
-        </div>
-        <div id="sourceBadge" class="source-badge visually-hidden"></div>
-      </section>
-
+      <section class="page-heading visually-hidden"><h1 id="pageTitle" tabindex="-1">研究首页</h1><span id="pageDescription"></span><span id="sourceBadge"></span></section>
       <div id="rangeNotice" class="range-notice" role="status" aria-live="polite"></div>
 
       <section id="panel-overview" class="page-panel" role="tabpanel" aria-labelledby="nav-overview">
+        <section class="overview-top">
+          <div class="overview-title"><h2>规律发现</h2><div id="overviewKpis"></div></div>
+          <div id="discovery" class="discovery" aria-live="polite"></div>
+        </section>
         <section class="card overview-rules" id="overviewRuleCard">
-          <div class="card-heading"><div><h2>候选规律</h2><p class="card-subtitle" id="ruleScopeNote"></p></div><button type="button" class="text-button" id="allRules">查看全部研究问题 →</button></div>
+          <div class="card-heading">
+            <div><h2>候选规律</h2><p class="card-subtitle" id="ruleScopeNote"></p></div>
+            <button class="text-button" id="allRules" type="button">全部研究专题 →</button>
+          </div>
           <div id="ruleFindings"></div>
         </section>
-        <div id="sourceResearchMap" class="source-research-map" role="region" aria-label="源数据研究地图" aria-live="polite"></div>
-        <div class="kpi-grid" id="overviewKpis"></div>
-
-        <div id="overviewCoverage" class="coverage-strip"></div>
+        <div id="sourceResearchMap" class="source-research-map"></div>
+        <details class="coverage-panel"><summary>数据范围与车型分类</summary><div id="overviewCoverage" class="coverage-strip"></div></details>
       </section>
 
       <section id="panel-patterns" class="page-panel" role="tabpanel" aria-labelledby="nav-patterns" hidden>
+        <div class="study-nav">
         <div class="subnav-domain" role="tablist" aria-label="规律研究主题">
           <button class="domain-item is-active" role="tab" id="domain-calendar" data-domain="calendar" aria-selected="true">研究日历</button>
           <button class="domain-item" role="tab" id="domain-lifecycle" data-domain="lifecycle" aria-selected="false">阶段进度</button>
@@ -118,8 +111,9 @@
         <div id="launchControls" class="chart-controls launch-controls" hidden>
           <label class="compact-select"><span>上市粒度</span><select id="launchGrain" aria-label="上市粒度"><option value="周">周</option><option value="月">月</option></select></label>
         </div>
-        <div class="pattern-intro" id="patternIntro"></div>
-        <div class="pattern-context" id="patternContext" aria-live="polite"></div>
+        <div class="pattern-context" id="patternContext"></div>
+        </div>
+        <details class="study-notes"><summary>统计口径</summary><div class="pattern-intro" id="patternIntro"></div></details>
         <div class="pattern-kpis" id="patternKpis"></div>
         <section class="card trend-card cycle-trend" id="cycleTrend" hidden>
           <div class="card-heading">
@@ -138,11 +132,10 @@
 
       <section id="panel-forecast" class="page-panel" role="tabpanel" aria-labelledby="nav-forecast" hidden>
         <section class="card" id="ruleValidation"></section>
-        <div class="forecast-warning"><span class="warning-icon" aria-hidden="true">!</span><span>历史规律是预测输入的候选假设。P25/P75表示历史波动范围，不是预测区间；不同规律可能重叠，本页不会自动连乘系数。</span></div>
         <div class="forecast-layout">
           <div class="forecast-main">
             <section class="card forecast-profile-card">
-              <div class="card-heading"><div><span class="section-kicker">同车型留出验证</span><h2>历史预测回测</h2><p class="card-subtitle">仅匹配相同车型、口径、阶段、批次/来源和预测周期。</p></div></div>
+              <div class="card-heading"><div><h2>单车型回测</h2></div></div>
               <div class="forecast-controls">
                 <label class="filter-field"><span>验证车型</span><select id="forecastModel"></select></label>
                 <label class="filter-field"><span>预测周期</span><select id="forecastGrain"><option value="日">日</option><option value="周">周</option><option value="月">月</option></select></label>
@@ -157,7 +150,7 @@
           </div>
           <aside class="forecast-aside">
             <section class="card trial-card">
-              <div class="card-heading compact-heading"><div><span class="section-kicker">单一倍率试算</span><h2>快速场景试算</h2><p class="card-subtitle">填写可比基准，只应用一个倍率。</p></div></div>
+              <div class="card-heading compact-heading"><div><h2>情景试算</h2></div></div>
               <label class="input-choice"><input type="radio" name="trialMode" value="daily" checked><span>参考日均 × 预测天数</span></label>
               <label class="input-choice"><input type="radio" name="trialMode" value="period"><span>上期总量</span></label>
               <label class="trial-field"><span id="trialBaseLabel">参考日均（辆 / 日）</span><input type="number" min="0" step="any" id="trialBase" aria-describedby="trialError" inputmode="decimal" placeholder="输入可比基准"></label>
@@ -165,7 +158,7 @@
               <label class="trial-field"><span id="trialFactorLabel">日均倍率</span><div class="factor-input"><input type="number" min="0" step="any" id="trialFactor" aria-describedby="trialError" value="1" inputmode="decimal"><span>×</span></div></label>
               <div id="trialError" class="field-error" role="alert" hidden></div>
               <div id="trialResult" class="trial-result" role="status" aria-live="polite" aria-atomic="true"><span>试算结果</span><strong>—</strong><small>输入基准后计算</small></div>
-              <p class="trial-footnote">试算是用户设定的情景值，不是系统预测承诺。请勿把重叠的周内、月度、节日规律连乘。</p>
+              <p class="trial-footnote">单一倍率情景值 · 不叠加历史系数</p>
             </section>
           </aside>
         </div>
@@ -175,14 +168,13 @@
       <section id="panel-evidence" class="page-panel" role="tabpanel" aria-labelledby="nav-evidence" hidden>
         <section class="card evidence-card">
           <div class="card-heading evidence-heading">
-            <div><span class="section-kicker">可追溯数据</span><h2>筛选后证据明细</h2><p class="card-subtitle">逐日记录按当前筛选展示；导出包含所有搜索命中记录，不限当前页。</p></div>
+            <h2>证据明细</h2>
             <div class="evidence-actions"><label class="search-field"><span class="visually-hidden">搜索记录</span><input id="evidenceSearch" type="search" placeholder="搜索车型、日期、阶段、来源…" autocomplete="off"></label><button type="button" id="exportCsv" class="button button-primary">导出当前筛选 CSV</button></div>
           </div>
           <div class="evidence-mode" role="group" aria-label="证据类型">
             <button type="button" class="evidence-mode-item is-active" data-evidence="daily" aria-pressed="true">逐日观测</button>
             <button type="button" class="evidence-mode-item" data-evidence="lags" aria-pressed="false">留存大定→锁单相关</button>
-            <button type="button" class="evidence-mode-item" data-evidence="library" aria-pressed="false">完整分析资料</button>
-            <button type="button" id="openLibrary" class="button button-quiet evidence-library-button">打开完整分析资料</button>
+            <button type="button" id="openLibrary" class="evidence-mode-item" data-evidence="library" aria-pressed="false">完整分析资料</button>
           </div>
           <div id="libraryControls" class="library-controls" hidden>
             <p class="library-scope">完整分析资料按当前口径、车型分类和日期范围组织；逐车型、日期和来源可在表内搜索。</p>

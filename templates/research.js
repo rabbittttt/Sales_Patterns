@@ -21,19 +21,15 @@ function renderResearchNavigation(){
   $("pageDescription").textContent="研究主题："+names[domain]+" · 当前专题："+(active?.textContent||"");
   const context=$("patternContext");if(context){
     clear(context);
-    const scope=el("span","","以下按当前口径、车型、阶段和日期筛选；累计曲线不与逐日销量相加。",context);
-    scope.className="research-scope";
     const evidence=el("button","button button-quiet","核对本专题证据",context);evidence.type="button";
     evidence.addEventListener("click",()=>{
       if(state.pattern==="similar"){
-        state.search=$("similarModel")?.value||"";
-        $("evidenceSearch").value=state.search;
-        document.querySelector('[data-evidence="daily"]').click();
-        updatePage("evidence");return;
+        openDaily($("similarModel")?.value||"");return;
       }
       openLibrary(({months:"monthProgress",week:"weekly",holiday:"holidays",cycles:"comparisons",launch:"launchPeriods",structure:"sourceCurves",hourly:"sourceHourly",lags:"lags"})[state.pattern]);
     });
-    const validate=el("button","button button-quiet","验证预测价值 →",context);validate.type="button";validate.addEventListener("click",()=>updatePage("forecast"));
+    const match=validationCandidates().find(r=>r.pattern===state.pattern&&!r.historical&&!r.auxiliary&&r.example);
+    if(match)action(context,"查看验证 →",()=>openScore(match),"text-button");
   }
 }
 function lagRows(){
@@ -42,12 +38,30 @@ function lagRows(){
 }
 function renderLagResearch(container){
   $("patternIntro").textContent="留存大定与锁单按同车型、阶段和批次配对，比较0—3天滞后。相关性只提供时序线索，不能解释为逐单转化率或锁单预测倍率。";
-  const records=lagRows(),valid=records.filter(r=>num(r.level_corr)!==null);
-  miniKpis($("patternKpis"),[{label:"覆盖车型",value:fmtInt(unique(valid.map(r=>r.model)).length),foot:"当前完整日期窗口"},{label:"配对序列",value:fmtInt(unique(valid.map(r=>[r.model,r.cycle,r.deposit_source,r.lock_source].join("|"))).length),foot:"来源和批次分别保留"},{label:"研究滞后",value:"0—3天",foot:"不同滞后使用共同日期"},{label:"结论边界",value:"时序线索",foot:"尚非预测有效证明"}]);
-  const c=card(container,"锁单通常滞后留存大定几天？","先车型内汇总，再对车型取中位数；共同趋势可能同时抬高水平相关，需结合日变化相关核对。");
-  const stats=[0,1,2,3].map(lag=>{const list=valid.filter(r=>Number(r.lag)===lag);return {lag,level:summary(list,"level_corr"),change:summary(list,"change_corr")};});
-  const table=el("div","table-wrap","",c);makeTable(table,["滞后天数","水平相关中位数","日变化相关中位数","车型数","序列记录数"],stats.map(r=>[r.lag+"天",fmtNum(r.level.typical),fmtNum(r.change.typical),fmtInt(r.level.models),fmtInt(r.level.samples)]),"没有完整落在当前日期窗的配对序列。");
-  if(!records.length)el("p","note-line","请检查日期窗是否覆盖整段配对序列。缺少任一口径时，不生成锁单关系。",c);
+  const records=lagRows();
+  const sequences=unique(records.map(r=>[r.model,r.cycle,r.deposit_source,r.lock_source].join("|")));
+  const longest=records.reduce((m,r)=>Math.max(m,r.pairs||0),0);
+  const valid=records.filter(r=>num(r.level_corr)!==null||num(r.change_corr)!==null);
+  miniKpis($("patternKpis"),[
+    {label:"可用车型",value:fmtInt(unique(valid.map(r=>r.model)).length),foot:"至少一项相关性可计算"},
+    {label:"配对序列",value:fmtInt(sequences.length),foot:"按车型、来源与批次去重"},
+    {label:"最长共同观测",value:longest+" 天",foot:"最低要求 14 天"},
+    {label:"比较范围",value:"0—3 天",foot:"同阶段 · 两种口径独立"}
+  ]);
+  const c=card(container,"留存大定与锁单的时序相关性","同日与滞后 1—3 天分别比较，相关性不能确定逐单锁单时长。");
+  if(!valid.length){
+    emptyBox(c,"当前无法比较滞后相关性",!records.length?"没有完整落在筛选范围内的配对序列。":
+      longest<14?"最长仅 "+longest+" 个共同观测日，还差 "+(14-longest)+" 天。":"共同日内缺少可比较的有效变化。");
+    return;
+  }
+  const stats=[0,1,2,3].map(lag=>{
+    const list=valid.filter(r=>Number(r.lag)===lag);
+    return [lag+" 天",...["level_corr","change_corr"].flatMap(field=>{
+      const s=summary(list,field);
+      return [s.typical===null?"—":s.typical.toFixed(3),s.models+" 车型 · "+s.samples+" 条"];
+    })];
+  });
+  studyTable(c,["滞后","水平相关中位数","水平样本","日变化相关中位数","变化样本"],stats);
 }
 function studySelect(parent, label, key, options) {
   const wrap=el("label","compact-select","",parent);
@@ -234,7 +248,7 @@ function renderPatternTabs(){
     const progress=resultBase("month_progress",metric).filter(r=>dateOnly(r.start)>=state.start&&dateOnly(r.end)<=state.end&&r.status==="有效");
     if(!mcomp.length&&!progress.length&&!me.length&&!annual.some(r=>r.n)){
       miniKpis($("patternKpis"),[{label:"当前观测车型",value:fmtInt(unique(currentSeries(metric).map(r=>r.model)).length),foot:"按当前口径与阶段"},{label:"完整月比较",value:"0",foot:"不以零散日推断月份规律"}]);
-      emptyBox(container,"当前范围不足以判断月份规律",metric==="小订数量"?"小订期通常不足一个完整自然月。建议先研究小订D天进度和周内节奏；有完整月数据后，本专题自动提供1—12月比较。":"尚无完整相邻月、整月进度或完整年度样本。当前零散观测仍可在周期走势与数据证据中查看；内网完整历史进入后自动扩展。");
+      emptyBox(container,"当前范围不足以判断月份规律",metric==="小订数量"?"小订期未覆盖完整自然月。":"没有完整自然月，无法计算相邻月和月内比例。" );
       const actions=el("div","library-actions","",container);
       for(const [pattern,label] of (metric==="小订数量"?[["structure","查看小订进度"],["week","研究周内节奏"]]:[["cycles","查看当前周期走势"],["launch","研究上市后节奏"]])){const button=el("button","button button-quiet",label,actions);button.type="button";button.addEventListener("click",()=>activatePattern(pattern));}
       return;
@@ -255,28 +269,38 @@ function renderPatternTabs(){
     const pt=el("div","table-wrap","",c);makeTable(pt,["截至日","累计占整月","历史P25","历史P75","相对日历进度","车型数","车型月样本"],progressStats.map(r=>["第"+r.day+"天",fmtPct(r.s.typical),fmtPct(r.s.p25),fmtPct(r.s.p75),fmtPct(r.pace.typical),fmtInt(r.s.models),fmtInt(r.s.samples)]),"没有完整、非负且总量大于0的自然月。");
     el("p","card-subtitle","相对日历进度=累计占比÷已过天数占比；100%代表均匀进度。未控制星期、节日和促销，只用来描述历史月内形状。",c);
     if(annual.some(r=>r.n>0)){
-      c=card(container,"完整年度12月季节性指数","全年月均 = 100；只使用完整年度记录，不用环比替代季节性。");
+      c=card(container,"全年 1 至 12 月季节性指数","全年月均 = 100；只使用完整年度记录，不用环比替代季节性。");
       chart=el("div","pattern-chart","",c);drawBars(chart,annual.filter(x=>x.median!==null),"month","median",fmtNum,"vertical");
       const annualTable=el("div","table-wrap","",c);makeTable(annualTable,["月份","P25 指数","中位指数","P75 指数","车型数","年度数","车型年度记录数"],annual.filter(x=>x.n>0).map(x=>[x.month,fmtNum(x.p25),fmtNum(x.median),fmtNum(x.p75),fmtInt(x.models),fmtInt(x.years),fmtInt(x.n)]),"暂无完整年度样本。");
-    }else el("p","pattern-intro","年度季节性暂缺完整自然年样本。这里保留不足说明，待内网完整历史数据进入后自动显示1—12月季节性。",container);
-    c=card(container,"月内末7天与前段日均","来自完整月证据；倍率 >100% 表示月末7天日均较高。");
+    }else el("p","pattern-intro","年度季节性缺少 1 至 12 月完整样本。",container);
+    c=card(container,"月末 7 天与月前段日均","来自完整月证据；倍率 >100% 表示月末7天日均较高。");
     let endTable=el("div","table-wrap","",c);makeTable(endTable,["车型","年份","月份","月末 / 前段日均","状态","来源批次"],me.map(r=>[r.model,r.year,String(r.month)+"月",fmtPct(r.ratio),r.status,r.source+" · "+r.cycle]),"当前阶段没有满足完整自然月的月末证据。");
   }else if(state.pattern==="week"){
-    intro.textContent="按同车型、同指标、同阶段、同周期/来源的完整自然周读取周一至周日指数；周末比较使用周六、周日对工作日日均。月末只纳入完整自然月。";
-    const w=weeklyStats(metric),ends=monthEndRows(metric),wkSummary=summary(w.valid.map(r=>({...r,start:r.week})),"ratio");
-    const wkRatio=wkSummary.typical;
+    intro.textContent="完整普通周按周一至周日对齐。每款车型先取自身各周中位数，再按车型等权汇总。跨周方向按每周的车型中位数判断。";
+    const w=weeklyStats(metric);
+    const f=validationCandidates().find(r=>r.id==="week")?.finding;
+    if(!f){
+      clear($("patternKpis"));
+      emptyBox(container,"缺少可比的完整普通周","同一车型、阶段、批次和来源需完整覆盖周一至周日，且工作日日均为正。");
+      action(container,"查看逐日观测",()=>openDaily());
+      return;
+    }
+    const wkSummary=f.stats;
+    const direction=wkSummary.typical>1?"高于":wkSummary.typical<1?"低于":"等于";
     miniKpis($("patternKpis"),[
-      {label:"完整自然周",value:fmtInt(w.valid.length),foot:"车型周期样本"},
-      {label:"周末 / 工作日日均",value:fmtPct(wkRatio),foot:fmtInt(wkSummary.samples)+"条车型周记录 · "+fmtInt(wkSummary.periods)+"周"},
-      {label:"月末样本",value:fmtInt(ends.length),foot:"完整自然月"},
-      {label:"适用阶段",value:state.stage,foot:"阶段分开，不做跨阶段混合"}
+      {label:"周末 / 工作日日均",value:fmtPct(wkSummary.typical),foot:"车型等权中位数"},
+      {label:"独立自然周",value:fmtInt(wkSummary.periods),foot:wkSummary.samples+" 条车型周记录"},
+      {label:"同方向车型",value:f.agree+" / "+wkSummary.models,foot:"周末日均"+direction+"工作日"},
+      {label:"同方向周数",value:wkSummary.periods>1?f.aligned+" / "+wkSummary.periods:"单周观察",foot:wkSummary.periods>1?"按周分别核对":"尚无法判断跨周重复性"}
     ]);
     const dual=el("div","pattern-dual","",container);
-    let c=card(dual,"周一至周日指数","整周日均 = 100；中位数按车型/完整周样本计算。");
-    let chart=el("div","pattern-chart","",c);drawBars(chart,w.weekday.filter(x=>x.value!==null),"label","value",v=>fmtNum(v),"vertical");
-    const tbl=el("div","table-wrap","",c);makeTable(tbl,["星期","P25 指数","中位指数","P75 指数","车型周记录数"],w.weekday.map(x=>[x.label,fmtNum(x.p25),fmtNum(x.value),fmtNum(x.p75),fmtInt(x.n)]),"所选日期窗没有完整周。");
+    let c=card(dual,"周一至周日指数","工作日日均 = 100。每日指数按车型等权，P25 与 P75 取自各周中位数。");
+    let chart=el("div","pattern-chart","",c);drawBars(chart,w.weekday.filter(x=>x.value!==null),"label","value",v=>fmtNum(v),"vertical",{weekday:true});
+    const tbl=el("div","table-wrap","",c);makeTable(tbl,["星期","P25 指数","中位指数","P75 指数","车型周记录数"],w.weekday.map(x=>[x.label,fmtNum(wkSummary.periods>1?x.p25:null),fmtNum(x.value),fmtNum(wkSummary.periods>1?x.p75:null),fmtInt(x.n)]),"所选日期窗没有完整周。");
     c=card(dual,"周末与工作日差异稳定吗？","每个完整普通周的周末日均 / 工作日日均；按车型等权描述历史分布。");
-    const endTbl=el("div","table-wrap","",c);makeTable(endTbl,["P25","典型倍率","P75","车型数","完整周数"],[[fmtPct(wkSummary.p25),fmtPct(wkSummary.typical),fmtPct(wkSummary.p75),fmtInt(wkSummary.models),fmtInt(wkSummary.samples)]],"暂无完整周。");
+    if(f.models.length>1)studyTable(c,["车型","周末 / 工作日","有效周样本"],f.models.map(m=>[m.label,fmtPct(m.value),m.n]));
+    studyTable(c,["自然周","周末 / 工作日","车型周样本"],f.periods.slice().reverse().map(p=>[p.label+" 至 "+isoAdd(p.label,6),fmtPct(p.value),p.n]));
+    el("p","note-line",wkSummary.periods>1?"跨周中间 50% · "+fmtPct(wkSummary.p25)+" 至 "+fmtPct(wkSummary.p75):"仅有一个完整普通周，暂不计算跨周波动。",c);
   }else if(state.pattern==="launch"){
     const control=$("launchControls");if(control){control.hidden=false;$("launchGrain").value=state.launchGrain;}
     const stageLabel=state.stage==="首销及平销"?"首销及平销":state.stage||"当前阶段",canJoint=scopedStages(metric).includes("首销")&&scopedStages(metric).includes("平销");
@@ -303,8 +327,6 @@ function renderPatternTabs(){
       const note=el("div","pattern-intro","当前阶段为“"+stageLabel+"”，仅使用该阶段的完整期间比较；联合查看首销到平销可切换为“首销及平销”。",container);
       const button=el("button","button button-quiet","切换到首销及平销",note);button.type="button";button.addEventListener("click",()=>setPatternStage("首销及平销"));
     }
-    if(state.launchGrain==="周")renderTrajectories(container,periods);
-    renderTransitions(container);
     const dual=el("div","pattern-dual","",container);
     let c=card(dual,"上市第N"+state.launchGrain+"日均销量","各上市期间按完整天数计算日均，再按车型等权汇总；覆盖车型数/期间记录数会随期间变化。"+(scopeNote?" "+scopeNote:""));
     let chart=el("div","pattern-chart bar-list","",c);chart.style.maxHeight="420px";chart.style.marginBottom="16px";chart.tabIndex=0;chart.setAttribute("role","region");chart.setAttribute("aria-label","上市期间日均销量图，可上下滚动查看各上市周期");drawBars(chart,periodStats.filter(r=>r.dailyTypical!==null).map(r=>({label:r.label+" · "+r.models+"车",value:r.dailyTypical,n:r.n})),"label","value",fmtNum,"horizontal");
@@ -315,6 +337,8 @@ function renderPatternTabs(){
     c=card(container,"相邻上市期间日均比","主看日均比；总量比作为证据同时保留。周/月期间的天数不同，不直接比较总量高低。"+(state.stage==="首销及平销"?" 当前联合阶段允许首销→平销的跨阶段比较，但不会塞入单阶段比较。":""));
     chart=el("div","pattern-chart bar-list","",c);chart.style.maxHeight="420px";chart.style.marginBottom="16px";chart.tabIndex=0;chart.setAttribute("role","region");chart.setAttribute("aria-label","相邻上市期间日均比图，可上下滚动查看各上市周期");drawBars(chart,comparisonStats.stats.filter(r=>r.dailyTypical!==null).map(r=>({label:r.label,value:r.dailyTypical,n:r.n})),"label","value",fmtPct,"horizontal");
     table=el("div","table-wrap","",c);makeTable(table,["相邻期间","P25 日均比","典型日均比","P75","车型数","有效记录"],comparisonStats.stats.map(r=>[r.label,fmtPct(r.dailyP25),fmtPct(r.dailyTypical),fmtPct(r.dailyP75),fmtInt(r.models),fmtInt(r.n)]),noPeriodData?scopeNote:"当前日期范围没有完整的相邻上市期间比较；请扩大日期范围或调整阶段。");
+    if(state.launchGrain==="周")renderTrajectories(container,periods);
+    renderTransitions(container);
     const detail=card(container,"上市期间逐车型证据","保留上市期间、阶段、观测天数、应有天数、日均、批次与来源；完整性不足或负值不补倍率。" );
     const dt=el("div","table-wrap","",detail);
     makeTable(dt,["车型","上市期间","预期开始","预期结束","观测开始","观测结束","阶段","截至本周走势","减半确认","期间总量","观测/应有天数","日均","状态","批次 / 来源"],periods.map((r,i)=>[r.model,launchPeriodLabel(launchPeriodNo(r,i)),dateOnly(r.start),dateOnly(r.end),launchObservedStart(r),launchObservedEnd(r),launchStageText(r),shapeLabel(r),weekLabel(r.confirmed_week),fmtNum(launchPeriodTotal(r)),fmtInt(r.observed)+"/"+fmtInt(r.expected_days),fmtNum(launchPeriodDaily(r)),r.status||"—",String(r.cycle||"")+" · "+String(r.source||"")]),scopeNote||"当前日期范围没有上市期间证据。" );
@@ -392,7 +416,7 @@ function renderPatternTabs(){
     const bars=el("div","pattern-chart","",c2);drawBars(bars,trans.filter(x=>x.median!==null),"key","median",fmtPct,"vertical");
     const t2=el("div","table-wrap","",c2);makeTable(t2,["周期转换","P25","日均倍率中位数","P75","有效记录数"],trans.map(x=>[x.key,fmtPct(x.p25),fmtPct(x.median),fmtPct(x.p75),fmtInt(x.n)]),"没有足够的完整周期比较。");
   }
-  const shortcuts={months:[["months","逐月数量、跨年方向与样本证据"],["annual","逐车型年度季节性"]],week:[["weekly","完整普通周明细"],["monthly","完整月末明细"]],launch:[["lifecycle","首周生命周期明细"]],holiday:[["holidays","全部指标节假日明细"]],cycles:[["deposits","下订指标分类维度规律"],["locks","锁单分类维度规律"],["comparisons","含不可比状态的周期明细"]]};
+  const shortcuts={months:[["months","逐月数量、跨年方向与样本证据"],["annual","逐车型年度季节性"]],week:[["weekly","完整普通周明细"]],launch:[["lifecycle","首周生命周期明细"]],holiday:[["holidays","全部指标节假日明细"]],cycles:[["deposits","下订指标分类维度规律"],["locks","锁单分类维度规律"],["comparisons","含不可比状态的周期明细"]]};
   const actions=el("div","library-actions","",container);
   for(const [key,label] of shortcuts[state.pattern]||[]){const button=el("button","button button-quiet",label,actions);button.type="button";button.addEventListener("click",()=>openLibrary(key));}
 }
@@ -434,7 +458,7 @@ function renderSourcePatterns(container,kind){
       {label:"D1/D2覆盖车型",value:fmtInt(unique(early.map(r=>r.model)).length),foot:"源表已提供的首销指标"},
       {label:"转化与退订曲线",value:fmtInt(unique(curves.map(r=>r.curve)).length),foot:"分别保留原始分母与累计定义"},
       {label:"曲线覆盖车型",value:fmtInt(unique(curves.map(r=>r.model)).length),foot:"每个D日覆盖可能不同"},
-      {label:"用途",value:"早期信号",foot:"历史描述，尚未检验预测增益"}
+      {label:"指标范围",value:"独立比例",foot:"小转大与退订按各自分母核对"}
     ]);
     const c=card(container,"首销前两天：集中度与订单构成","D1、D2及合计按源表指标分开。比例先车型内再车型等权；不能据此重算留存大定。原始数量与分母见完整证据。");
     const keyFeatures=["D1占最终大定比例","D1+D2占最终大定比例","D2/D1大定比","D1小转大构成","D1直接大定构成","D1+D2小转大构成","D1+D2直接大定构成"];

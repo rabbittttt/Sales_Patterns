@@ -1,74 +1,320 @@
+// Candidate identity is shared by the overview, the out-of-sample test and evidence.
+const topics = {
+  week:["周末日均是工作日的多少？","week","周末 / 工作日","缺完整普通周或工作日日均非正"],
+  monthEnd:["月末7天日均是前段的多少？","months","月末 7 天 / 月前段","缺完整自然月或前段日均非正"],
+  month:["本月日均是上月的多少？","cycles","本月 / 上月","缺连续完整月或上月日均非正","月"],
+  launch:["首销第2周是首周的多少？","launch","首销次周 / 首周","缺连续 14 天或首周量非正"],
+  presale:["小订首日完成了全期的多少？","structure","小订首日占全期","缺完整小订期或有效总量"],
+  conversion:["首销D7累计小订转化率","structure","小转大 · D7 累计率","缺同批小订分母或连续累计曲线"],
+  cancellation:["首销D7累计退订率","structure","退订 · D7 累计率","缺同批分母或退订累计口径不明"],
+  day:["本日日均是前一日的多少？","cycles","当日 / 前一日","缺连续可比日","日"],
+  adjacentWeek:["本周日均是上周的多少？","cycles","本周 / 上周","缺连续完整周","周"],
+  year:["本年日均是上年的多少？","cycles","本年 / 上年","缺连续完整年","年"]
+};
+const ratioTopics=new Set(["presale","conversion","cancellation"]);
+const supplementaryTopics=new Set(["conversion","cancellation"]);
+const comparisonTopics=new Set(["day","adjacentWeek","year"]);
+
 function validationRows(){
   return (result.rule_validation||[]).filter(r=>modelInScope(r)&&stageMatches(r)&&
-    (r.metric===state.metric||r.metric==="累计小订转化率"||r.metric==="首销期累计退订率")&&
+    (r.metric===state.metric||(state.metric==="留存大定"&&state.stage==="首销"&&
+      ["累计小订转化率","首销期累计退订率"].includes(r.metric)))&&
     r.start>=state.start&&r.end<=state.end);
 }
+
+// A vehicle with many observations gets one vote. A week shared by ten
+// vehicles still counts as one time period, never as ten repetitions.
+function groupedValues(records, key){
+  const groups=new Map();
+  for(const r of records){
+    if(!groups.has(r[key]))groups.set(r[key],[]);
+    groups.get(r[key]).push(r);
+  }
+  return [...groups].map(([label,list])=>({label,n:list.length,
+    value:key==="model"?median(list.map(r=>r.value)):summary(list,"value").typical}));
+}
+function describeComparison(records,ratio){
+  const stats=summary(records,"value");
+  const models=groupedValues(records,"model").sort((a,b)=>b.value-a.value);
+  const periods=groupedValues(records,"start").sort((a,b)=>a.label.localeCompare(b.label));
+  if(periods.length<2)stats.p25=stats.p75=null;
+  const direction=v=>Math.sign(Math.round((v-1)*1e9));
+  const same=items=>items.filter(x=>direction(x.value)===direction(stats.typical)).length;
+  const years=unique(periods.map(x=>x.label.slice(0,4))).length;
+  return {stats,records,models,periods,years,
+    aligned:ratio?null:same(periods),agree:ratio?null:same(models)};
+}
+
+function historicalSamples(id,rolling){
+  const observations=[];
+  function push(row,day,value){
+    if(day && day>=state.start && num(value)!==null && value>=0)
+      observations.push({model:row.model,start:day,value,category:categoryOf(row.model)});
+  }
+  if(id==="week"){
+    for(const r of weeklyStats(state.metric).valid)push(r,r.week,r.ratio);
+  }else if(id==="monthEnd"){
+    for(const r of monthEndRows(state.metric))push(r,r.year+"-"+String(r.month).padStart(2,"0")+"-01",r.ratio);
+  }else if(topics[id][4]){
+    for(const r of comparisons(topics[id][4],state.metric))push(r,r.start,r.daily_ratio);
+  }else{
+    for(const r of rolling){
+      if(id==="launch"){
+        if(r.baseline>0 && num(r.actual)!==null)push(r,isoAdd(r.start,-7),r.actual/r.baseline);
+      }else if(r.denominator>0){
+        push(r,id==="presale"?r.start:isoAdd(r.start,-1),r.actual);
+      }
+    }
+  }
+  return observations;
+}
+
 function validationCandidates(){
-  const findings=new Map(scopedFindings().map(row=>[row.title,row]));
   const samples=validationRows();
-  const definitions=[
-    ["周末日均是工作日的多少？","week","缺同源完整普通周"],
-    ["月末7天日均是前段的多少？","months","缺完整月或前段日均非正"],
-    ["本月日均是上月的多少？","cycles","缺连续完整月或上月日均非正"]
-  ];
-  if(state.stage==="小订阶段")definitions.push(["小订首日完成了全期的多少？","structure","缺完整小订期或有效总量"]);
-  if(state.stage==="首销")definitions.push(
-    ["首销第2周是首周的多少？","launch","缺连续14天或首周量非正"],
-    ["首销D7累计小订转化率","structure","缺同批小订分母或转化曲线"],
-    ["首销D7累计退订率","structure","缺明确累计退订口径或同批分母"]);
-  return definitions.map(([title,pattern,reason])=>{
+  const ids=["week","monthEnd","month"];
+  if(state.metric==="小订数量")ids.push("presale");
+  if(state.stage==="首销"){
+    ids.unshift("launch");
+    if(state.metric==="留存大定")ids.push("conversion","cancellation");
+  }
+  ids.push(...comparisonTopics);
+  return ids.map(id=>{
+    const [title,pattern,label,unavailable,grain]=topics[id];
     const pool=samples.filter(r=>r.rule===title);
     const rolling=pool.filter(r=>r.method==="时间滚动");
-    const held=pool.filter(r=>r.method==="整车留出");
-    const stats=summarizeValidation(rolling), other=summarizeValidation(held);
+    const stats=summarizeValidation(rolling);
+    const other=summarizeValidation(pool.filter(r=>r.method==="整车留出"));
     const example=rolling.find(r=>r.status==="有效")||rolling[0];
-    const ratio=example?.unit==="比例"||/率$|小订首日/.test(title);
-    const verdict=stats.gain===null ? (stats.n?"实绩合计为零":example?.status||reason)
-      :stats.gain<=0?"未降低误差":stats.recentGain===null||stats.recentGain<=0?"近期未改善"
-      :stats.models>=2&&stats.periods>=3&&stats.winRate>.5&&other.gain>0?"多期与整车留出均改善":"局部改善";
-    return {title,pattern,stats,other,example,verdict,ratio,finding:findings.get(title)};
-  }).sort((a,b)=>(b.stats.gain??-Infinity)-(a.stats.gain??-Infinity));
+    const ratio=ratioTopics.has(id);
+    const records=historicalSamples(id,rolling);
+    const finding=records.length?{title,pattern,...describeComparison(records,ratio)}:null;
+    const reason=comparisonTopics.has(id)&&finding?"仅比较相邻完整周期":example?.status||unavailable;
+    const assessment=classifyRuleEvidence(stats,other,{hasHistory:!!finding,
+      hasRows:rolling.length>0,reason,unit:ratio?"比例":"台"});
+    return {id,title,pattern,label,grain,stats,other,example,ratio,finding,assessment,
+      auxiliary:supplementaryTopics.has(id),historical:comparisonTopics.has(id)};
+  }).sort((a,b)=>Number(a.auxiliary)-Number(b.auxiliary)||a.assessment.rank-b.assessment.rank||
+       Number(a.ratio)-Number(b.ratio)||(b.stats.gain??-Infinity)-(a.stats.gain??-Infinity));
 }
+
+function ruleVerdict(r){ return r.assessment.label+" · "+r.assessment.reason; }
 function pointsText(value) {
   return num(value)===null?"—":(value>0?"+":"")+(value*100).toFixed(2)+" 个百分点";
 }
 function errorText(value,ratio){
   return num(value)===null?"—":ratio?(value*100).toFixed(2)+" 个百分点":fmtPct(value);
 }
-function ruleVerdict(r){
-  return r.stats.gain===null?"仅描述 · "+r.verdict:r.verdict;
+function action(parent,text,fn,cls="text-button"){
+  const button=el("button",cls,text,parent);button.type="button";
+  button.addEventListener("click",fn);return button;
 }
-function validationLink(cell, title, action){
-  cell.replaceChildren();
-  const link=el("button","text-button",title,cell);link.type="button";
-  link.addEventListener("click",action);
+function openStudy(r){
+  if(r.grain){state.grain=r.grain;$("trendGrain").value=r.grain;}
+  if(r.id==="launch"){state.launchGrain="周";$("launchGrain").value="周";}
+  if(r.auxiliary)state.sourceCurve=r.id==="conversion"?"累计小订转化率":"首销期累计退订率";
+  if(r.id==="presale")state.sourceCurve="小订累计完成度";
+  activatePattern(r.pattern,r.id==="launch");
+}
+function openScore(r){
+  updatePage("forecast");
+  const node=$("validation-"+r.id);
+  if(!node)return;
+  if(node.closest("details"))node.closest("details").open=true;
+  node.scrollIntoView({block:"center"});
+  node.focus({preventScroll:true});
+}
+function ruleState(parent,r){
+  const b=el("span","rule-state "+r.assessment.key,r.assessment.label,parent);
+  b.title=r.assessment.reason;
+}
+function scopeText(s) {
+  return s.models+" 款车型 · "+s.periods+" 期 · "+s.samples+" 条";
+}
+function valuePhrase(r){
+  const n=r.finding.stats.typical;
+  if(r.ratio)return r.label+" "+fmtPct(n);
+  const [a,b]=r.label.split(" / ");
+  const base=r.id==="day"?"":r.id==="launch"?"总量":"日均";
+  const diff=Math.abs(n-1);
+  return a+base+(diff<.0005?"与"+b+"持平":"比"+b+(n>1?"高 ":"低 ")+fmtPct(diff));
+}
+function historyLabel(r){
+  const f=r.finding;
+  if(!f)return "无完整对照";
+  const n=f.stats.periods;
+  if(n===1)return r.id==="week"?"单周观察":"单期观察";
+  if(r.ratio)return n+" 个活动起始日";
+  const direction=f.stats.typical>1?"较高":f.stats.typical<1?"较低":"持平";
+  return f.aligned+" / "+n+" 期"+direction;
+}
+
+// For calendar rhythm the bars use the same complete weeks as the headline.
+// Other topics show period medians; periods with no observation are omitted.
+function drawFinding(container,r){
+  const f=r.finding;
+  const weekly=r.id==="week";
+  let points;
+  if(weekly){
+    points=weeklyStats(state.metric).weekday.map(r=>({label:r.label,value:num(r.value)===null?null:r.value/100}));
+  }else points=f.periods.slice(-12);
+  const caption=weekly?"各日相对工作日日均 · 逐日中位数":r.ratio?"各批次占比中位数":"各期倍率中位数 · 对照期 = 100%";
+  const top=el("div","plot-title",null,container);
+  el("span","",caption,top);
+  el("span","",weekly?"工作日日均 = 100%":(points.length<f.periods.length?"最近 ":"")+points.length+" 期",top);
+  const plot=el("div","discovery-plot",null,container);
+  const crossesYear=!weekly&&points[0].label.slice(0,4)!==points[points.length-1].label.slice(0,4);
+  const ceiling=Math.max(r.ratio ? .05 : 1,...points.map(x=>x.value))*1.18;
+  if(!r.ratio){
+    const ref=el("span","plot-base",null,plot);ref.style.bottom=(100/ceiling)+"%";
+    el("span","","100%",ref);
+  }else plot.classList.add("ratio-plot");
+  points.forEach((p,i)=>{
+    const col=el("div","plot-col",null,plot);
+    const bar=el("div","plot-bar",null,col);
+    const n=num(p.value);
+    if(n===null)bar.classList.add("missing");
+    if(weekly?i>=5:n>=1||r.ratio)bar.classList.add("emphasis");
+    bar.style.height=(100*(n||0)/ceiling)+"%";
+    const label=weekly?p.label:r.id==="year"?p.label.slice(0,4):
+      r.grain==="月"||r.id==="monthEnd"?p.label.slice(2,7):crossesYear?p.label.slice(2):p.label.slice(5);
+    el("span","bar-readout",fmtPct(n),bar);
+    el("span","plot-x",label,col);
+    col.title=p.label+" · "+fmtPct(n);
+    col.setAttribute("aria-label",col.title);
+  });
+  const meta=el("div","plot-foot",null,container);
+  const days=f.periods;
+  const last=days[days.length-1].label;
+  const when=weekly?days[0].label+" 至 "+isoAdd(last,6):points[0].label+" 至 "+last+" · 按起始日";
+  el("span","",when,meta);
+  action(meta,"研究明细 →",()=>openStudy(r));
+}
+function renderBreakdown(container,r){
+  clear(container);
+  const f=r.finding;
+  const head=el("div","break-head",null,container);
+  el("h3","","差异对照",head);
+  const tabs=el("div","minor-tabs",null,head);
+  const list=el("div","break-list",null,container);
+  const foot=el("div","break-foot",null,container);
+  const group=state.breakdown==="category"?"category":"model";
+  [["model","车型"],["category","分类"]].forEach(([key,label])=>{
+    const b=action(tabs,label,()=>{
+      state.breakdown=key;renderBreakdown(container,r);saveRoute(false);
+      container.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+    },"minor-tab");
+    b.setAttribute("aria-pressed",String(key===group));
+  });
+  const all=group==="model"?f.models:groupedValues(f.records,"category").sort((a,b)=>b.value-a.value);
+  const side=value=>Math.sign(Math.round((value-1)*1e9));
+  const contrary=r.ratio||!side(f.stats.typical)?[]:all.filter(x=>side(x.value)===-side(f.stats.typical));
+  const items=contrary.length?[...contrary,...all.filter(x=>!contrary.includes(x))]:all;
+  const largest=Math.max(.01,...items.map(x=>x.value),r.ratio?0:1);
+  for(const row of items){
+    const line=el("div","break-row",null,list);
+    const label=el("span","",row.label,line);
+    label.title=row.label+" · "+row.n+" 条样本";
+    if(contrary.includes(row)){
+      line.classList.add("opposite");label.textContent="反向 · "+row.label;
+    }
+    const track=el("div","break-track",null,line);
+    const fill=el("div","break-fill",null,track);
+    fill.style.width=row.value/largest*100+"%";
+    if(!r.ratio){
+      const tick=el("i","",null,track);
+      tick.style.left=100/largest+"%";
+      if(row.value<1)fill.classList.add("lower");
+    }
+    el("strong","",fmtPct(row.value),line);
+  }
+  const detail=r.ratio?"车型等权中位数":r.label+" · 参考线 100%";
+  el("span","",detail,foot);
+  el("strong","",items.length+(group==="model"?" 款":" 类")+(contrary.length?" · "+contrary.length+" 反向":""),foot);
+}
+function renderDiscovery(candidates){
+  const panel=$("discovery");clear(panel);
+  const valid=candidates.filter(r=>r.finding&&!r.auxiliary);
+  const selected=valid.find(r=>r.id===state.focusRule)||valid[0];
+  if(!selected){
+    const count=currentSeries(state.metric).length;
+    emptyBox(panel,count?"当前没有完整可比周期":"所选范围没有日观测",
+      count?"已观测 "+count+" 条，缺少同车型、同阶段的完整对照。":"所选口径、阶段和日期没有交集。");
+    action(panel,"核对逐日观测",()=>openDaily(),"button button-quiet");
+    return;
+  }
+  const r=selected,f=r.finding;
+  const main=el("section","finding-main",null,panel);
+  const head=el("div","finding-head",null,main);
+  const title=el("div","",null,head);
+  el("h2","",valuePhrase(r),title);
+  const samples=el("div","finding-scope",null,title);
+  const coverage=r.ratio?scopeText(f.stats):f.agree+" / "+f.stats.models+" 款车型同向";
+  el("span","",coverage,samples);
+  el("span","",f.stats.periods===1?historyLabel(r)+"，尚无法判断跨期重复性":historyLabel(r),samples);
+  const select=el("select","focus-select",null,head);
+  select.setAttribute("aria-label","切换当前发现");
+  setOptions(select,valid.map(x=>({label:x.label,value:x.id})),r.id);
+  select.addEventListener("change",()=>focusFinding(select.value));
+  drawFinding(main,r);
+  const aside=el("section","finding-side",null,panel);
+  renderBreakdown(aside,r);
+}
+function focusFinding(id){
+  state.focusRule=id;renderRuleFindings();saveRoute(false);
+  const node=$("discovery");
+  node.scrollIntoView({block:"nearest"});node.querySelector("select")?.focus({preventScroll:true});
 }
 function renderRuleFindings(){
   const c=$("ruleFindings");clear(c);
   const candidates=validationCandidates();
-  $("ruleScopeNote").textContent="可验证 "+candidates.filter(x=>x.stats.gain!==null).length+" / "+candidates.length+
-    " 条 · 事后滚动重算 · 按误差降低幅度排序";
-  const table=studyTable(c,["候选规律","样本外增益","验证样本","判断","历史典型比例","历史波动 P25—P75","历史覆盖"],
-    candidates.map(r=>{
-      const sample=r.finding?.stats;
-      return [r.title,pointsText(r.stats.gain),r.stats.n+" 条 / "+r.stats.periods+" 期",ruleVerdict(r),
-        fmtPct(sample?.typical),sample?fmtPct(sample.p25)+" 至 "+fmtPct(sample.p75):"—",
-        sample?sample.models+" 车型 / "+sample.samples+" 条":"—"];
-    }));
-  table.querySelectorAll("tbody tr").forEach((tr,i)=>{
-    const r=candidates[i];
-    validationLink(tr.cells[0],r.title,()=>{
-      if(r.pattern==="structure"&&state.metric==="交车锁单")openValidationEvidence(r.title);
-      else activatePattern(r.pattern);
-    });
-    validationLink(tr.cells[1],r.stats.gain===null?"查看限制":pointsText(r.stats.gain),()=>{
-      updatePage("forecast");
-      const node=$("ruleValidation").querySelectorAll("tbody tr")[i];
-      node?.scrollIntoView({block:"center"});node?.querySelector("button")?.focus({preventScroll:true});
-    });
-  });
-  if(meta.sample)el("p","note-line","样例数据",c);
+  renderDiscovery(candidates);
+  const main=candidates.filter(r=>!r.auxiliary&&!r.historical);
+  const scored=main.filter(r=>r.stats.gain!==null);
+  const supported=scored.filter(r=>r.assessment.key==="supported");
+  $("ruleScopeNote").textContent="可验证 "+scored.length+" / "+main.length+" 条预设规律 · 多期改善 "+supported.length+" 条 · 事后滚动重算";
+  const valid=candidates.filter(r=>r.finding||r.stats.n);
+  function group(list,label){
+    if(!list.length)return;
+    if(label)el("h3","group-label",label,c);
+    const grid=el("div","findings-grid",null,c);
+    const head=el("div","finding-row finding-labels",null,grid);
+    for(const label of ["比较项","历史中位数","独立期 / 车型","跨期表现","验证结果",""])el("span","",label,head);
+    for(const row of list){
+      const f=row.finding,s=f?.stats;
+      const line=el("div","finding-row",null,grid);
+      const title=action(line,row.label,()=>f&&!row.auxiliary?focusFinding(row.id):openStudy(row),"rule-name");
+      const current=$("discovery").querySelector("select")?.value===row.id;
+      line.classList.toggle("chosen",current);
+      if(f&&!row.auxiliary)title.setAttribute("aria-pressed",String(current));
+      el("strong","rule-num",fmtPct(s?.typical),line);
+      el("span","rule-size",s?s.periods+" 期 · "+s.models+" 车型":"仅验证样本",line);
+      el("span","rule-time",historyLabel(row),line);
+      const verdict=el("div","rule-result",null,line);
+      if(row.historical)el("span","rule-state descriptive","历史对照",verdict);
+      else{
+        const score=action(verdict,"",()=>openScore(row),"open-score");
+        ruleState(score,row);
+        if(row.stats.gain!==null)el("span","",pointsText(row.stats.gain),score);
+        score.setAttribute("aria-label",row.label+"，"+ruleVerdict(row)+"，查看验证");
+      }
+      action(line,"明细 →",()=>openStudy(row),"study-link").setAttribute("aria-label","研究"+row.label);
+    }
+  }
+  group(valid.filter(r=>!r.auxiliary),"");
+  group(valid.filter(r=>r.auxiliary),"独立比例专题 · 同批小订为分母");
+  showUnavailable(c,candidates.filter(r=>!r.finding&&!r.stats.n));
 }
+function showUnavailable(node,list){
+  if(!list.length)return;
+  const details=el("details","pending-rules",null,node);details.open=list.length>0&&!node.querySelector(".finding-row,.score-row");
+  el("summary","","暂不可判断 · "+list.length+" 项",details);
+  for(const r of list){
+    const line=el("div","pending-row",null,details);
+    action(line,r.label,()=>openStudy(r));el("span","",r.assessment.reason,line);
+    if(r.example)action(line,"核对记录",()=>openValidationEvidence(r.title));
+  }
+}
+
 function validationReference(row){
   return [row.rule,row.model,row.start,row.method,row.cycle,row.source].join(" · ");
 }
@@ -79,24 +325,62 @@ function openValidationEvidence(title){
 }
 function renderRuleValidation(){
   const root=$("ruleValidation");clear(root);
-  const candidates=validationCandidates();
-  el("h2","","候选规律 · 样本外验证",root);
-  el("p","card-subtitle","事后滚动重算 · 数量用 WAPE，比例用平均绝对误差 · 正增益代表误差下降 · 偏差为预测减实绩",root);
-  const table=studyTable(root,["规律 / 证据","增益","基准 → 规律误差","判断","车型 / 独立期 / 样本","改善比例","近3期增益","整车留出增益 / 样本","基准 → 规律偏差","最大反例 · 增加的绝对误差","单条规律估计"],
-    candidates.map(r=>{
-      const s=r.stats,w=s.worst;
-      const loss=w?Math.abs(w.prediction-w.actual)-Math.abs(w.baseline-w.actual):null;
+  const candidates=validationCandidates().filter(r=>!r.historical);
+  const main=candidates.filter(r=>!r.auxiliary);
+  const count=main.filter(r=>r.stats.gain!==null).length;
+  const head=el("div","card-heading",null,root);
+  el("h2","","候选规律验证",head);
+  el("span","summary-count","可验证 "+count+" / "+main.length+" 条 · 事后滚动重算",head);
+  function scoreGroup(list,label){
+    if(!list.length)return;
+    if(label)el("h3","group-label",label,root);
+    for(const r of list){
+      const s=r.stats,w=s.worst,other=r.other;
+      const detail=el("details","score-row",null,root);
+      const row=el("summary","score-line",null,detail);
+      row.id="validation-"+r.id;
+      const name=el("span","score-name",null,row);
+      el("strong","",r.label,name);
+      ruleState(name,r);
+      el("span","score-why",r.assessment.reason,row);
+      if(s.gain!==null){
+        const part=el("span","score-delta",pointsText(s.gain),row);
+        part.classList.add(s.gain>0?"pos":"neg");
+        el("span","score-samples",s.n+" 条 · "+s.periods+" 期",row);
+      }
+      const extra=el("div","score-detail",null,detail);
       const error=x=>errorText(x,r.ratio);
-      return [r.title,pointsText(s.gain),error(s.baselineError)+" → "+error(s.error),ruleVerdict(r),
-        [s.models,s.periods,s.n].join(" / "),fmtPct(s.winRate),pointsText(s.recentGain),
-        pointsText(r.other.gain)+" / "+r.other.n,error(s.baselineBias)+" → "+error(s.bias),
-        w?w.model+" · "+w.start+" · "+(r.ratio?pointsText(loss):fmtNum(loss)+" 台"):s.gain!==null?"无反例":"—",r.example?.basis||"—"];
-    }));
-  table.querySelectorAll("tbody tr").forEach((tr,i)=>{
-    const r=candidates[i];
-    if(r.example)validationLink(tr.cells[0],r.title,()=>openValidationEvidence(r.title));
-    const failure=r.stats.worst;
-    if(failure)validationLink(tr.cells[9],tr.cells[9].textContent,()=>openValidationEvidence(validationReference(failure)));
-  });
-  el("p","note-line","筛选范围作用于验证样本。训练取同阶段、同口径、可比来源的既往完整周期，至少2期，车型内取中位再按车型等权。D7转化与退订为独立比例专题。",root);
+      if(s.gain!==null){
+        const facts=el("dl","test-facts",null,extra);
+        for(const [key,value] of [
+          [r.ratio?"基准 → 规律 · 绝对误差":"基准 → 规律 · WAPE",error(s.baselineError)+" → "+error(s.error)],
+          ["基准 → 规律 · 偏差",error(s.baselineBias)+" → "+error(s.bias)],
+          ["改善比例",fmtPct(s.winRate)],
+          ["近 3 期增益",pointsText(s.recentGain)],
+          ["整车留出增益",pointsText(other.gain)],
+          ["留出覆盖",other.models+" 车型 · "+other.periods+" 期 · "+other.n+" 条"]
+        ]){
+          const fact=el("div","",null,facts);el("dt","",key,fact);el("dd","",value,fact);
+        }
+      }
+      if(r.example?.basis)el("p","",r.example.basis+" · "+s.models+" 款验证车型",extra);
+      const links=el("div","score-links",null,extra);
+      if(r.example)action(links,"验证样本与基准 →",()=>openValidationEvidence(r.title));
+      action(links,"查看历史对照",()=>openStudy(r));
+      if(w){
+        const loss=Math.abs(w.prediction-w.actual)-Math.abs(w.baseline-w.actual);
+        action(links,"最大反例 · "+w.model+" · "+w.start+" · 误差增加 "+(r.ratio?pointsText(loss):fmtNum(loss)+" 台"),
+          ()=>openValidationEvidence(validationReference(w)),"text-button counterexample");
+      }else if(s.gain!==null)el("span","","无反例",links);
+    }
+  }
+  scoreGroup(main.filter(r=>r.stats.gain!==null&&!r.ratio),"数量 · WAPE 降幅");
+  scoreGroup(main.filter(r=>r.stats.gain!==null&&r.ratio),"比例 · 平均绝对误差降幅");
+  scoreGroup(main.filter(r=>r.stats.gain===null&&r.finding),"仅有历史观察");
+  scoreGroup(candidates.filter(r=>r.auxiliary&&(r.stats.gain!==null||r.finding)),"独立专题 · 同批小订为分母，按比例误差验证");
+  showUnavailable(root,candidates.filter(r=>!r.finding&&r.stats.gain===null));
+  const method=el("details","study-method",null,root);
+  el("summary","","样本外增益与判断标准",method);
+  el("p","","增益 = 简单基准误差 − 同一批样本的规律误差，偏差为预测减实绩。数量按 WAPE，比例按百分点绝对误差，两类分开比较。",method);
+  el("p","","筛选范围限定验证目标，训练限同口径、阶段与可比来源的既往完整样本，至少 2 期。多期改善要求滚动至少 2 款车型、4 期，过半样本改善，整体与最近 3 期均降低误差，整车留出覆盖至少 2 款车型、3 期且增益为正。",method);
 }

@@ -1,3 +1,9 @@
+function preferredForecastGrain(){
+  if(state.metric==="小订数量")return "日";
+  const available=new Set(backtests.filter(r=>inScope(r,state.metric)&&r.target_start>=state.start&&r.target_end<=state.end&&
+    [r.actual,r.baseline,r.predicted].every(Number.isFinite)).map(r=>r.grain));
+  return ["月","周","日"].find(g=>available.has(g))||"日";
+}
 function forecastEligibleModels(){
   const base=matchingRows(rows,state.metric,false).map(r=>String(r.model));
   return unique(base).sort((a,b)=>a.localeCompare(b,"zh-CN"));
@@ -9,12 +15,18 @@ function fillForecastControls(){
   if(!candidates.includes(state.forecastModel))state.forecastModel=candidates.includes(state.model)?state.model:(candidates[0]||"");
   setOptions($("forecastModel"),candidates.map(x=>({value:x,label:x})),state.forecastModel);
   const list=profiles.filter(p=>String(p.model)===state.forecastModel&&p.metric===state.metric&&p.stage===state.stage&&p.grain===state.forecastGrain);
-  const opts=list.map(p=>({value:profileId(p),label:(p.cycle||"未分批")+" · "+(p.source||"未标来源")+" · "+(dateOnly(p.target_start)||"待定")+"～"+(dateOnly(p.target_end)||"待定")+" · "+(p.metric==="小订数量"?"小订观测至 ":"截止 ")+(profileDisplayCutoff(p)||"未知")}));
+  const opts=list.map(p=>{
+    const cutoff=(p.metric==="小订数量"?"小订观测至 ":"截至 ")+(profileDisplayCutoff(p)||"未知");
+    const dates=p.target_start&&p.target_end?" · "+dateOnly(p.target_start)+" 至 "+dateOnly(p.target_end):"";
+    const batch=(p.cycle||"未分批")+" · "+cutoff;
+    const source=p.source||"未标来源";
+    return {value:profileId(p),label:batch+(list.length>1?" · "+source:""),full:batch+dates+" · "+source};
+  });
   state.profileKey=opts.some(x=>x.value===state.profileKey)?state.profileKey:(opts[0]?opts[0].value:"");
   setOptions($("forecastProfile"),opts,state.profileKey);
   const selected=opts.find(o=>o.value===state.profileKey);
-  $("forecastProfile").title=selected?selected.label:"暂无匹配画像";
-  $("forecastSelection").textContent=selected?state.forecastModel+" · "+metricName(state.metric)+" · "+state.stage+" · "+selected.label:"当前选择没有匹配的预测序列。";
+  $("forecastProfile").title=selected?selected.full:"暂无匹配画像";
+  $("forecastSelection").textContent=selected?state.forecastModel+" · "+metricName(state.metric)+" · "+state.stage+" · "+selected.full:"当前选择没有匹配的预测序列。";
   return list.find(p=>profileId(p)===state.profileKey)||null;
 }
 function profileStatus(status){
@@ -132,15 +144,15 @@ function renderForecast() {
       note.textContent="当前日期范围不含最新预测时点（"+cutoff+"），预测数值留空，以下仅显示所选历史回测。日期筛选控制历史展示和评分窗口；每个回测训练期仍可使用所选开始日期以前、且早于目标期的历史。"+(evaluation.note?" "+evaluation.note:"");
     }else{
       const imp=evaluation.improvement;
-      note.textContent="状态："+profileStatus(profile.status)+" · "+(profile.method||"方法未提供")+
-        " · 训练样本 "+fmtInt(profile.train_samples)+" · 所选窗口评分样本 "+fmtInt(evaluation.samples)+
-        " · 窗口偏差 "+fmtPct(evaluation.bias)+
-        (imp!==null?" · 相对基准WAPE改善 "+fmtPct(imp):"")+
-        " · 日期筛选控制历史回测展示与评分；训练可使用开始日期以前、且早于各目标期的历史。"+
-        (evaluation.note?" "+evaluation.note:"");
-      if(profile.tail_note)note.textContent+=" "+profile.tail_note;
-      if(profile.status==="no_complete_target_period")note.textContent+=" 当前截止点所在周期未完整，不将半周期冒称为下一个完整预测期。";
-      if(profile.p25!==undefined||profile.p75!==undefined)note.textContent+=" 历史倍率P25～P75："+fmtPct(profile.p25)+"～"+fmtPct(profile.p75)+"，仅为历史波动。";
+      const parts=[profileStatus(profile.status),profile.method,
+        "训练 "+fmtInt(profile.train_samples)+" 条","验证 "+fmtInt(evaluation.samples)+" 条"];
+      if(num(evaluation.bias)!==null)parts.push("偏差 "+fmtPct(evaluation.bias));
+      if(num(imp)!==null)parts.push("WAPE 相对改善 "+fmtPct(imp));
+      if(evaluation.note)parts.push(evaluation.note);
+      if(profile.tail_note)parts.push(profile.tail_note);
+      if(num(profile.p25)!==null&&num(profile.p75)!==null)
+        parts.push("历史倍率 P25—P75 为 "+fmtPct(profile.p25)+" 至 "+fmtPct(profile.p75));
+      note.textContent=parts.filter(Boolean).join(" · ");
     }
   }else{
     ["目标周期","基准","规则估计","所选窗 WAPE / 基准"].forEach(x=>{const c=el("div","forecast-kpi",null,kpis);el("span","",x,c);el("strong","","—",c);});

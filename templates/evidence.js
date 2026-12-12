@@ -13,7 +13,10 @@ function renderEvidence(){
   const pages=Math.max(1,Math.ceil(list.length/PAGE_SIZE));
   state.pageNo=Math.min(state.pageNo,pages-1);
   const wrap=$("evidenceTableWrap"),offset=state.pageNo*PAGE_SIZE,page=list.slice(offset,offset+PAGE_SIZE);
-  $("evidenceMeta").textContent=state.evidence==="daily"?"按小订、留存大定或锁单中的当前口径展示；表内保留原始阶段、批次、来源和负值。筛选命中 "+fmtInt(list.length)+" 条记录。":"留存大定→交车锁单的0–3日共同日期相关性；不代表逐单转化率，也不作为锁单数量预测系数。筛选命中 "+fmtInt(list.length)+" 条记录。";
+  const scope=state.evidence==="daily"?
+    metricName(state.metric)+" · "+(state.stage==="小订阶段"?"小订期":state.stage):
+    "留存大定与锁单 · 0—3 天同日期相关";
+  $("evidenceMeta").textContent=scope+" · "+fmtInt(list.length)+" 条"+(state.search?"匹配记录":"记录");
   if(state.evidence==="library"){
     const table=currentLibrary(),columns=libraryColumns(table);
     $("evidenceMeta").textContent=table.title+" · 当前范围命中 "+fmtInt(list.length)+" 条。"+table.note;
@@ -23,7 +26,7 @@ function renderEvidence(){
     })),"当前资料没有匹配记录。可清除搜索或切换指标、分类、阶段；样本不足的类型仍保留入口。");
   }else if(state.evidence==="daily"){
     makeTable(wrap,["日期","车型","车型分类","指标口径","阶段","观测值","批次 / 周期","来源","生命周期"],
-      page.map(r=>[{text:dateOnly(r.date)},{text:r.model},{text:categoryOf(r.model)},{text:metricName(r.metric)+" · "+metricSource(r.metric)},{text:r.stage},{text:fmtNum(r.value),cls:"number"+(num(r.value)<0?" negative":"")},{text:r.cycle},{text:r.source},{text:r.life==null?"—":"D"+r.life}]),
+      page.map(r=>[{text:dateOnly(r.date)},{text:r.model},{text:categoryOf(r.model)},{text:metricName(r.metric)===metricSource(r.metric)?metricName(r.metric):metricName(r.metric)+" · "+metricSource(r.metric)},{text:r.stage},{text:fmtNum(r.value),cls:"number"+(num(r.value)<0?" negative":"")},{text:r.cycle},{text:r.source},{text:r.life==null?"—":"D"+r.life}]),
       state.search.trim()?"没有匹配“"+state.search.trim()+"”的记录。清除搜索后查看当前范围。":"当前范围没有逐日观测，可调整日期、车型或销售阶段。");
   }else{
     makeTable(wrap,["车型","分类","阶段","大定来源","锁单来源","滞后日","共同日期数","日期范围","水平相关","日变化相关","说明"],

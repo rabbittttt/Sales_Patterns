@@ -111,6 +111,48 @@ async function ensureFiltersOpen(page) {
     await page.goto(url);
     await waitFor(page, () => page.locator("#resetFilters").count().then(Boolean));
 
+    // Two models share a single complete week. A high cross-sectional
+    // median does not imply repetition, and an opposite model must be visible.
+    const study=await context.newPage();
+    const sample=structuredClone(fixture);
+    sample.series=[];
+    for(const model of models)for(const metric of ["留存大定","交车锁单"]){
+      for(let d=3;d<=9;d++)sample.series.push({model,metric,date:date(d),stage:"首销",
+        cycle:date(3),source:"同源",value:d<=7?100:model===models[0]?120:90});
+    }
+    sample.results.weekly=models.map((model,i)=>{
+      const ratio=i ? .9 : 1.2;
+      const weekdays=700/(5+2*ratio);
+      return {model,metric:"留存大定",stage:"首销",cycle:date(3),week:date(3),ratio,
+        source:"同源",indexes:[...Array(5).fill(weekdays),weekdays*ratio,weekdays*ratio]};
+    });
+    sample.results.rule_validation=[{rule:"首销D7累计退订率",model:models[0],metric:"首销期累计退订率",
+      start:date(4),end:date(9),method:"时间滚动",unit:"比例",denominator:100,stage:"首销",
+      status:"有效",actual:.2,baseline:.1,prediction:.15}];
+    await study.addInitScript(input=>{
+      Object.defineProperty(window,"PATTERNS_DATA",{configurable:true,get:()=>input,set:()=>{}});
+    },sample);
+    await study.goto(url);
+    assert.match(await study.locator("#discovery").innerText(),/工作日高 5%/);
+    assert.match(await study.locator("#discovery").innerText(),/单周观察/);
+    assert.match(await study.locator(".break-row.opposite").innerText(),/研究车型B/);
+    assert.equal(await study.locator(".bar-readout").first().innerText(),"100%");
+    assert.match(await study.locator("#ruleFindings").innerText(),/独立比例专题/);
+    await study.locator(".plot-foot button").click();
+    assert.equal(await study.locator("#pattern-week").getAttribute("aria-selected"),"true");
+    await study.getByRole("button",{name:"核对本专题证据"}).click();
+    assert.equal(await study.locator("#libraryTable").inputValue(),"weekly");
+    const weeklyRow=await study.locator("#evidenceTableWrap tbody tr").first().innerText();
+    assert.match(weeklyRow,/120%/);
+    assert.match(weeklyRow,/94.6/);
+    await study.locator("#nav-overview").click();
+    await study.locator("#dateStart").fill(date(4));
+    await study.locator("#dateStart").dispatchEvent("change");
+    assert.equal(await study.locator(".plot-bar").count(),0);
+    await study.locator('[data-metric="交车锁单"]').click();
+    assert.doesNotMatch(await study.locator("#ruleFindings").innerText(),/D7|退订|小转大/);
+    await study.close();
+
     assert.equal(await page.locator("[data-metric]").count(), 3);
     assert.deepEqual(await page.locator("[data-metric]").allTextContents(), ["小订", "留存大定", "锁单"]);
 
