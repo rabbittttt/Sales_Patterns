@@ -537,8 +537,8 @@ class MainTests(unittest.TestCase):
             self.assertEqual(live.main([]), 0)
         self.assertEqual(constructor.call_args.kwargs["scan_seconds"], 60)
         self.assertEqual(constructor.call_args.kwargs["stable_seconds"], 60)
-        self.assertEqual(make_server.call_args.args[2], 8767)
-        browser.assert_called_once_with("http://127.0.0.1:8767/")
+        self.assertEqual(make_server.call_args.args[2], 43729)
+        browser.assert_called_once_with("http://127.0.0.1:43729/")
         monitor.tick.assert_not_called()
 
     def test_no_open_suppresses_browser_when_reusing_server(self):
@@ -570,15 +570,15 @@ class MainTests(unittest.TestCase):
         with patch.object(live.sys, "platform", "win32"), \
                 patch.object(live.os, "startfile", create=True) as startfile, \
                 patch.object(live.webbrowser, "open") as browser:
-            live.open_browser("http://127.0.0.1:8767/")
-        startfile.assert_called_once_with("http://127.0.0.1:8767/")
+            live.open_browser("http://127.0.0.1:43729/")
+        startfile.assert_called_once_with("http://127.0.0.1:43729/")
         browser.assert_not_called()
 
     def test_other_platform_uses_default_webbrowser(self):
         with patch.object(live.sys, "platform", "linux"), \
                 patch.object(live.webbrowser, "open", return_value=True) as browser:
-            live.open_browser("http://127.0.0.1:8767/")
-        browser.assert_called_once_with("http://127.0.0.1:8767/")
+            live.open_browser("http://127.0.0.1:43729/")
+        browser.assert_called_once_with("http://127.0.0.1:43729/")
 
     def test_other_program_using_port_returns_clear_error(self):
         with patch.object(live, "default_input_path", return_value=Path("synthetic.bin")), \

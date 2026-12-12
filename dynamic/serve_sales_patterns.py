@@ -508,7 +508,7 @@ def open_browser(url):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=default_input_path())
-    parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument("--port", type=int, default=43729)
     parser.add_argument("--scan-seconds", type=float, default=60)
     parser.add_argument("--stable-seconds", type=float, default=60)
     parser.add_argument("--build-timeout-seconds", type=float, default=1800)
