@@ -213,5 +213,37 @@ class LaunchPatternTests(unittest.TestCase):
         self.assertIn("未做跨批次留出验证", all_models["conclusion"])
 
 
+
+class TrajectoryTests(unittest.TestCase):
+    def test_half_requires_consecutive_confirmation(self):
+        values = [100, 80, 60, 50, 48]
+        self.assertIsNone(launch.trajectory(values[:4])["confirmed_week"])
+        shape = launch.trajectory(values)
+        self.assertEqual((shape["half_week"], shape["confirmed_week"], shape["shape"]),
+                         (4, 5, "首销后快速回落"))
+        self.assertEqual(launch.trajectory([100, 80, 60, None, 48])["shape"], "未知")
+        self.assertEqual(launch.trajectory([100, 80])["shape"], "未知")
+        self.assertEqual(launch.trajectory([100, 100, 98, 95])["peak_week"], 1)
+        self.assertEqual(launch.trajectory([0]*4)["shape"], "未知")
+
+    def test_weekly_prefix_and_gap(self):
+        def weekly(values):
+            rows = panel_rows(values=[value for value in values for _ in range(7)])
+            return [r for r in launch.build_launch_analysis(rows)["periods"] if r["grain"] == "周"]
+        first = weekly([100, 80, 60, 50, 48])
+        self.assertEqual(first[:4], weekly([100, 80, 60, 50, 900])[:4])
+        gap = weekly([100, 80, 60, None, 48, 40])[-1]
+        self.assertEqual(gap["weeks"], 3)
+        self.assertIsNone(gap.get("confirmed_week"))
+        self.assertEqual(gap["shape"], "未知")
+        self.assertTrue(first[1]["provisional"])
+
+    def test_shape_and_latest_direction_are_separate(self):
+        for values, shape in [([100, 94, 90, 99], "持续稳定"),
+                              ([100, 60, 90, 60, 95], "多峰波动"),
+                              ([100, 100, 95, 105, 130, 140], "后期增长")]:
+            self.assertEqual(launch.trajectory(values)["shape"], shape)
+
+
 if __name__ == "__main__":
     unittest.main()

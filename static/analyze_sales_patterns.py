@@ -233,7 +233,7 @@ def is_complete_observation(day, cutoff, row, audit):
     return False
 
 
-def read_resolved_panel(wb, audit):
+def read_resolved_panel(wb, audit, transition=None):
     """The current workbook already resolves each metric; respect its provenance."""
     cutoff = date.today()
     if '说明与来源' in wb.sheetnames:
@@ -245,6 +245,8 @@ def read_resolved_panel(wb, audit):
     if '车型基本信息' in wb.sheetnames:
         _, model_rows = _workbook_records(wb, '车型基本信息')
         for _, row in model_rows:
+            if transition is not None:
+                transition['masters'].append(row)
             names = {_model_name(row), row.get('代际名'), row.get('订单分析代际名')}
             for name in names:
                 if name: info[str(name)].append(row)
@@ -303,6 +305,13 @@ def read_resolved_panel(wb, audit):
             if not source or any(word in source for word in ('预测','合成','模拟','缺失','累计','快照','参考曲线','未更新')):
                 audit[metric+'字段来源排除'] += 1
                 continue
+            if (transition is not None and metric in ('留存大定','交车锁单')
+                    and ('首销前' in stages or '阶段未知' in stages)):
+                # Explicit pre-launch observations and family totals are usable
+                # only for the same-calendar comparison, never launch training.
+                stage = '首销前' if '首销前' in stages else '阶段未知'
+                transition['extra'].append(dict(model=str(model), date=d, metric=metric,
+                    stage=stage, source=source, value=float(value), launch_start=dt(order_info.get('首销开始'))))
             if metric == '小订数量':
                 if '小订' not in stages:
                     audit[metric+'阶段不明确排除'] += 1
@@ -344,6 +353,7 @@ def read_resolved_panel(wb, audit):
             if value<0: audit[metric+'负值不参与倍率'] += 1
             panel.append(dict(model=str(model),date=d,metric=metric,stage=stage,source=source,
                               cycle=cycle,value=float(value),life=life,
+                              primary_generation=row.get('代际名') or str(model),
                               small_start=dt(metric_info.get('小订开始')),
                               small_end=dt(metric_info.get('小订结束')),
                               launch_start=launch_start,launch_end=launch_end,
@@ -353,11 +363,11 @@ def read_resolved_panel(wb, audit):
     return panel,dict(audit)
 
 
-def read_unified_panel(wb, audit):
+def read_unified_panel(wb, audit, transition=None):
     """Resolve daily source candidates without adding snapshots or weekly totals."""
     header = next(wb[UNIFIED_DAILY_SHEET].iter_rows(values_only=True), ())
     if any(isinstance(h, str) and h.strip() == '字段来源' for h in header):
-        return read_resolved_panel(wb, audit)
+        return read_resolved_panel(wb, audit, transition)
     cutoff = date.today()
     if '说明与来源' in wb.sheetnames:
         _, notes = _workbook_records(wb, '说明与来源')
@@ -514,12 +524,12 @@ def read_unified_panel(wb, audit):
     return panel, dict(audit)
 
 
-def read_panel(path):
+def read_panel(path, transition=None):
     wb=openpyxl.load_workbook(path,read_only=True,data_only=True)
     panel=[]; audit=Counter(); seen={}
     try:
         if UNIFIED_DAILY_SHEET in getattr(wb, 'sheetnames', ()):
-            return read_unified_panel(wb, audit)
+            return read_unified_panel(wb, audit, transition)
         # Legacy exports are historical evidence too: use the same date fence
         # as the unified reader before duplicate checks or forecast training.
         cutoff = date.today()
@@ -964,7 +974,8 @@ def main():
     log('正在读取并校验源数据...')
     stage=time.perf_counter()
     digest=sha256_file(src)
-    panel,audit=read_panel(src)
+    transition={'masters': [], 'extra': []}
+    panel,audit=read_panel(src, transition)
     if not panel:
         raise ValueError('源工作簿中没有有效观测，请检查日期、车型、指标值和来源字段')
     log(f'源数据读取及校验完成：有效观测 {len(panel):,} 条，车型 {len({r["model"] for r in panel}):,} 个，用时 {time.perf_counter()-stage:.1f} 秒')
@@ -1001,6 +1012,10 @@ def main():
     source_insights=load_component(source_patterns_path,'sales_source_patterns').build_source_insights(src)
     log('源表扩展规律完成：'+str({k:len(source_insights.get(k,[])) for k in ('inventory','early_launch','curves','hourly')})+f'，用时 {time.perf_counter()-stage:.1f} 秒')
 
+    validation=load_component(ROOT/'core'/'rule_validation.py','sales_rule_validation')
+    result['rule_validation']=validation.build_rule_validation(panel,c,source_insights,result)
+    years=load_component(ROOT/'core'/'year_transition.py','sales_year_transition')
+    result['year_transitions']=years.build_year_transitions(panel+transition['extra'],transition['masters'])
     log('正在建立三口径（日/周/月）预测辅助并做滚动回测：小订（仅小订期）、留存大定、锁单...')
     stage=time.perf_counter()
     forecast=load_component(forecast_path,'sales_forecast_insights').build_forecast_insights(panel,c,log=log)

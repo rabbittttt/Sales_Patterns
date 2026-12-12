@@ -113,3 +113,21 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
     ::-webkit-scrollbar-thumb:hover { background: #a7b2c1; }
   }
 }
+
+@media(max-width:560px){
+  .topbar .topbar-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0;height:47px}
+  .topbar .topbar-nav .nav-item{min-width:0;min-height:46px;height:46px;padding:0 2px;font-size:13px}
+  .topbar .topbar-nav .nav-icon{display:none}
+}
+.study-table {max-height:26rem;overflow:auto;margin-top:12px}
+.study-table .data-table {width:max-content;min-width:100%;table-layout:auto}
+.study-table .data-table :is(th,td) {max-width:23em;min-width:5em;white-space:normal;overflow-wrap:anywhere;line-height:1.55;padding:10px 12px}
+.study-table .data-table th {white-space:nowrap;position:sticky;top:0;z-index:1}
+.study-table .data-table td:first-child {min-width:11em}
+.study-method {margin-top:12px;font-size:13px;line-height:1.65}
+.study-method summary {cursor:pointer;font-weight:600}
+.study-method p {margin:8px 0}
+.study-controls {display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:12px 0}
+.study-controls .compact-select {min-width:0;max-width:100%}
+.study-controls :is(select,input) {max-width:100%;min-width:0;font:inherit;color:inherit;background:white;border:1px solid #cbd5e1;border-radius:7px;min-height:36px;padding:5px 9px}
+@media(max-width:640px){.study-controls .compact-select{width:100%}.study-controls :is(select,input){width:100%;min-height:44px}}

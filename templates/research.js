@@ -1,4 +1,4 @@
-const researchDomains={calendar:["months","week","holiday","cycles"],lifecycle:["launch","structure","hourly"],orders:["lags"]};
+const researchDomains={calendar:["months","week","holiday","cycles"],lifecycle:["launch","similar","structure","hourly"],orders:["lags"]};
 function patternDomain(pattern){return Object.keys(researchDomains).find(k=>researchDomains[k].includes(pattern))||"calendar";}
 function patternAvailable(pattern){
   if(state.metric==="小订数量")return !["launch","holiday","lags"].includes(pattern);
@@ -24,7 +24,15 @@ function renderResearchNavigation(){
     const scope=el("span","","以下按当前口径、车型、阶段和日期筛选；累计曲线不与逐日销量相加。",context);
     scope.className="research-scope";
     const evidence=el("button","button button-quiet","核对本专题证据",context);evidence.type="button";
-    evidence.addEventListener("click",()=>openLibrary(({months:"monthProgress",week:"weekly",holiday:"holidays",cycles:"comparisons",launch:"launchPeriods",structure:"sourceCurves",hourly:"sourceHourly",lags:"lags"})[state.pattern]));
+    evidence.addEventListener("click",()=>{
+      if(state.pattern==="similar"){
+        state.search=$("similarModel")?.value||"";
+        $("evidenceSearch").value=state.search;
+        document.querySelector('[data-evidence="daily"]').click();
+        updatePage("evidence");return;
+      }
+      openLibrary(({months:"monthProgress",week:"weekly",holiday:"holidays",cycles:"comparisons",launch:"launchPeriods",structure:"sourceCurves",hourly:"sourceHourly",lags:"lags"})[state.pattern]);
+    });
     const validate=el("button","button button-quiet","验证预测价值 →",context);validate.type="button";validate.addEventListener("click",()=>updatePage("forecast"));
   }
 }
@@ -41,6 +49,165 @@ function renderLagResearch(container){
   const table=el("div","table-wrap","",c);makeTable(table,["滞后天数","水平相关中位数","日变化相关中位数","车型数","序列记录数"],stats.map(r=>[r.lag+"天",fmtNum(r.level.typical),fmtNum(r.change.typical),fmtInt(r.level.models),fmtInt(r.level.samples)]),"没有完整落在当前日期窗的配对序列。");
   if(!records.length)el("p","note-line","请检查日期窗是否覆盖整段配对序列。缺少任一口径时，不生成锁单关系。",c);
 }
+function studySelect(parent, label, key, options) {
+  const wrap=el("label","compact-select","",parent);
+  el("span","",label,wrap);
+  const input=el("select","","",wrap);
+  input.setAttribute("aria-label",label);
+  setOptions(input,options,state[key]);
+  input.addEventListener("change",()=>{
+    state[key]=input.value;
+    if(key==="similarModel")state.similarEnd="";
+    renderPatterns();
+    saveRoute(false);
+    $(key)?.focus({preventScroll:true});
+  });
+  input.id=key;
+  return input.value;
+}
+
+function studyTable(parent, headers, body, reason) {
+  const wrap=el("div","table-wrap study-table","",parent);
+  makeTable(wrap,headers,body,reason);
+  return wrap;
+}
+
+function weekLabel(n) { return n ? "第"+n+"周" : "—"; }
+function shapeLabel(r) {
+  return r.shape ? r.shape+(r.provisional&&r.shape!=="未知"?"（暂定）":"") : "—";
+}
+
+function renderTransitions(container){
+  const panel=card(container,"新老年款交替","同车系相邻年款 · 按新款首销日选择批次 · 跨阶段同日对照 · "+metricName(state.metric)+"（台）");
+  panel.id="yearTransitions";
+  const controls=el("div","study-controls","",panel);
+  const width=Number(studySelect(controls,"前后各","yearWindow",[28,14,7].map(value=>({value,label:value+" 天"}))));
+  const paired=[],unpaired=[];
+  for(const r of result.year_transitions||[]){
+    if(r.metric!==state.metric||!r.models.some(model=>modelInScope({model})))continue;
+    if(r.status==="未配对"){
+      if(r.window===width)unpaired.push(r);
+      continue;
+    }
+    if(r.launch_start<state.start||r.launch_start>state.end)continue;
+    const days=Math.min(width,dateRangeDays(r.launch_start,state.end));
+    if(r.window===days)paired.push(r);
+  }
+  paired.sort((a,b)=>Number(b.new_after!==null)-Number(a.new_after!==null)||b.launch_start.localeCompare(a.launch_start));
+  const change=v=>num(v)===null?"—":(v>0?"+":"")+fmtNum(v);
+  const totals=(r,k)=>fmtNum(r[k+"_before"])+" → "+fmtNum(r[k+"_after"]);
+  const percentage=v=>num(v)===null?"—":(100*v).toFixed(2)+"%";
+  el("p","",paired.length+" 组配对 · "+paired.filter(r=>r.series_change!=null).length+" 组可比较车系净增 · 截至 "+state.end,controls);
+  studyTable(panel,["新款 / 老款","首销日 / 对照天数","可比性","老款变化","新款后期量","新款新增","车系净增","新款占比","老款前 → 后","新款前 → 后","车系前 → 后","日期范围","覆盖与缺失","合计范围 / 配对依据"],
+    paired.map(r=>[r.model+" / "+r.old_model,r.launch_start+" · 各 "+r.days+" 天"+(r.days<width?"（未满）":""),r.status,
+      change(r.old_change),fmtNum(r.new_after),change(r.new_change),change(r.series_change),percentage(r.new_share),
+      totals(r,"old"),totals(r,"new"),totals(r,"series"),r.before_start+" ～ "+r.before_end+" / "+r.launch_start+" ～ "+r.after_end,
+      r.observed+" "+(r.reason||r.status),r.scope+" · "+r.mapping]),"所选范围内没有可确认的相邻年款上市批次");
+  if(unpaired.length){
+    const detail=el("details","study-method","",panel);
+    el("summary","","未配对车型 · "+unpaired.length,detail);
+    studyTable(detail,["代际","首销日","原因"],unpaired.map(r=>[r.model,r.launch_start,r.reason]));
+  }
+}
+
+function renderTrajectories(container, periods) {
+  const weeks=(result.launch_periods||[]).filter(r=>r.metric===state.metric&&r.grain==="周"&&r.end<=state.end);
+  const groups=new Map();
+  const key=r=>JSON.stringify([r.model,r.cycle]);
+  for(const week of weeks){
+    if(!groups.has(key(week)))groups.set(key(week),[]);
+    groups.get(key(week)).push(week);
+  }
+  const latest=new Map();
+  for(const r of periods){
+    if(r.end<=state.end&&r.shape&&r.period_no>(latest.get(key(r))?.period_no||0))latest.set(key(r),r);
+  }
+  function peer(row){
+    if(!row.peak||row.weeks<4)return "—";
+    const current=groups.get(key(row)).slice(0,row.weeks);
+    const matches=[];
+    for(const history of groups.values()){
+      const other=history[row.weeks-1];
+      if(!other?.peak||other.weeks!==row.weeks||other.model===row.model||other.end>=row.end||
+          other.cycle>=row.cycle||comparableDailySource(other.source,other.model)!==comparableDailySource(row.source,row.model))continue;
+      const distance=current.reduce((sum,r,i)=>sum+Math.abs(r.current/row.peak-history[i].current/other.peak),0)/row.weeks;
+      matches.push({other,distance});
+    }
+    const best=matches.sort((a,b)=>a.distance-b.distance)[0];
+    return best ? [best.other.model,best.other.cycle,shapeLabel(best.other),"平均差 "+fmtPct(best.distance)].join(" · ") : "无同周龄历史样本";
+  }
+  const panel=card(container,"上市走势分型","截至 "+state.end+" · 自首销日起连续完整周 · 同周龄历史按各自首峰归一");
+  panel.id="trajectoryStudy";
+  const items=[...latest.values()].sort((a,b)=>b.weeks-a.weeks||b.cycle.localeCompare(a.cycle));
+  studyTable(panel,["车型 / 批次","业务阶段","整段分型","连续周数","判断依据","首峰 / 台","减半起点 → 确认","近3周走势","近3周周均 / 台","波动 / 首峰","同周龄最相近批次"],
+    items.map(r=>[r.model+" · "+r.cycle,r.stage,shapeLabel(r),r.weeks,r.reason,
+      r.peak_week?weekLabel(r.peak_week)+" · "+fmtNum(r.peak):"—",
+      r.confirmed_week?weekLabel(r.half_week)+" → "+weekLabel(r.confirmed_week):r.peak?"未确认":"—",
+      r.recent,fmtNum(r.recent_level),fmtPct(r.spread),peer(r)]),"当前范围尚无已结束的上市周");
+  const methods=el("details","study-method","",panel);
+  el("summary","","分型依据与观察窗口",methods);
+  el("p","","首峰取前4周最高量，持平取最早周。峰后连续两周≤首峰50%确认减半。近3周按末周与首周之差占首峰的比例判断，达到±15%标升降，波动为极差占首峰比例。",methods);
+  el("p","","依次判断多峰（回撤及反弹均≥首峰25%，回到75%）、后期增长（第4周后末两周均≥115%）、快速回落（峰后4周内开始减半，末两周均≤65%）、稳定（全程80%至120%）。首销未结束时为暂定。",methods);
+}
+
+function renderSimilarity(container) {
+  clear($("patternKpis"));
+  $("patternIntro").textContent=metricName(state.metric)+" · "+state.stage+" · 完整自然日";
+  const cardNode=card(container,"历史相似走势");
+  cardNode.id="similarStudy";
+  const controls=el("div","study-controls","",cardNode);
+  const candidates=currentSeries(state.metric);
+  const lastDay=new Map();
+  for(const r of candidates)if(!lastDay.has(r.model)||lastDay.get(r.model)<r.date)lastDay.set(r.model,r.date);
+  const models=[...lastDay.keys()].sort((a,b)=>lastDay.get(b).localeCompare(lastDay.get(a)));
+  const model=studySelect(controls,"查询车型","similarModel",models.map(value=>({value,label:value})));
+  const length=Number(studySelect(controls,"观察期","similarDays",[28,14,7].map(value=>({value,label:value+" 天"}))));
+  const mode=studySelect(controls,"距离口径","similarMode",[
+    {value:"normalized",label:"日均归一"},{value:"raw",label:"原始日量"}]);
+  if(!model){el("p","","当前范围没有完整日观测",cardNode);return;}
+  const dateField=el("label","compact-select","",controls);
+  el("span","","截至日",dateField);
+  const date=el("input","","",dateField);
+  date.type="date";date.id="similarEnd";date.min=state.start;date.max=state.end;
+  date.value=state.similarEnd>=state.start&&state.similarEnd<=state.end?state.similarEnd:lastDay.get(model);
+  date.addEventListener("change",()=>{
+    if(!date.reportValidity())return;
+    state.similarEnd=date.value;
+    renderPatterns();saveRoute(false);$("similarEnd").focus({preventScroll:true});
+  });
+  const end=date.value;
+  const start=isoAdd(end,1-length);
+  const history=state.category==="__ALL__"?rows:rows.filter(r=>categoryOf(r.model)===state.category);
+  const response=findSimilarWindows(history,{model,metric:state.metric,stage:state.stage,end,length,mode});
+  const {query,matches,stats,reason}=response;
+  el("p","",start+" 至 "+end+" · "+(query?"日均 "+fmtNum(query.mean)+" 台 · "+query.source:""),cardNode);
+  if(reason)el("p","note-line",reason,cardNode);
+  if(!query)return;
+  const selected=matches.length && studySelect(controls,"历史对照","similarPeer",matches.map(r=>({
+    value:JSON.stringify([r.model,r.start]),label:r.model+" · "+r.start+" 至 "+r.end
+  })));
+  const peer=matches.find(r=>JSON.stringify([r.model,r.start])===selected);
+  const graph=el("div","similar-chart","",cardNode);
+  const points=query.curve.map((value,i)=>({key:"D"+(i+1),value,observed:1,expected:1}));
+  renderLine(graph,points,"实线 "+model+(peer?"　虚线 "+peer.model:"")+" · "+(mode==="raw"?"台":"日均 = 100%"),
+    "#2549bb","日",peer?.curve,mode==="normalized"?fmtPct:fmtNum);
+  const detail=el("details","study-method","",cardNode);
+  el("summary","","逐日对照 · "+length+" 天",detail);
+  studyTable(detail,["日序","查询日期","查询量 / 台","历史日期","历史量 / 台"],
+    points.map((p,i)=>[p.key,isoAdd(query.start,i),fmtNum(query.values[i]),peer?isoAdd(peer.start,i):"—",fmtNum(peer?.values[i])]));
+  if(!matches.length)return;
+  const out=card(container,"匹配后的日均变化","相对各自匹配期日均 · 历史分布 · 每个批次保留最接近的窗口");
+  studyTable(out,["完整后续期","样本数","涨跌中位数","P25 至 P75","上涨占比","反例"],[7,28].map(h=>{
+    const item=stats[h],example=item.counterexample;
+    return [h+" 天",item.n,fmtPct(item.median),item.n?fmtPct(item.p25)+" 至 "+fmtPct(item.p75):"—",
+      fmtPct(item.upRate),example?example.model+" · "+example.start+" · "+fmtPct(example["change"+h]):item.n?"无反向样本":"缺完整后续或有效基数"];
+  }));
+  const list=card(container,"历史匹配明细","平均绝对距离由近到远 · "+matches.length+" 个批次");
+  const outcome=(r,h)=>r["reason"+h]||fmtPct(r["change"+h])+" · 日均 "+fmtNum(r["mean"+h])+" 台 · 至 "+r["end"+h];
+  studyTable(list,["历史车型","匹配窗口","平均绝对距离","日均 / 台","后7天","后28天","批次 / 来源"],
+    matches.map(r=>[r.model,r.start+" 至 "+r.end,r.distance.toFixed(4),fmtNum(r.mean),outcome(r,7),outcome(r,28),r.cycle+" · "+r.source]));
+}
+
 function renderPatternTabs(){
   renderResearchNavigation();
   document.querySelectorAll("[data-pattern]").forEach(b=>{b.classList.toggle("is-active",b.dataset.pattern===state.pattern);b.setAttribute("aria-selected",b.dataset.pattern===state.pattern?"true":"false");b.tabIndex=b.dataset.pattern===state.pattern?0:-1;});
@@ -57,6 +224,7 @@ function renderPatternTabs(){
     const button=el("button","button button-quiet",state.metric==="小订数量"?"查看小订进度与退订":"查看锁单滞后",container);button.type="button";button.addEventListener("click",()=>activatePattern(state.metric==="小订数量"?"structure":"lags"));
     return;
   }
+  if(state.pattern==="similar"){renderSimilarity(container);return;}
   if(state.pattern==="lags"){
     renderLagResearch(container);return;
   }
@@ -135,6 +303,8 @@ function renderPatternTabs(){
       const note=el("div","pattern-intro","当前阶段为“"+stageLabel+"”，仅使用该阶段的完整期间比较；联合查看首销到平销可切换为“首销及平销”。",container);
       const button=el("button","button button-quiet","切换到首销及平销",note);button.type="button";button.addEventListener("click",()=>setPatternStage("首销及平销"));
     }
+    if(state.launchGrain==="周")renderTrajectories(container,periods);
+    renderTransitions(container);
     const dual=el("div","pattern-dual","",container);
     let c=card(dual,"上市第N"+state.launchGrain+"日均销量","各上市期间按完整天数计算日均，再按车型等权汇总；覆盖车型数/期间记录数会随期间变化。"+(scopeNote?" "+scopeNote:""));
     let chart=el("div","pattern-chart bar-list","",c);chart.style.maxHeight="420px";chart.style.marginBottom="16px";chart.tabIndex=0;chart.setAttribute("role","region");chart.setAttribute("aria-label","上市期间日均销量图，可上下滚动查看各上市周期");drawBars(chart,periodStats.filter(r=>r.dailyTypical!==null).map(r=>({label:r.label+" · "+r.models+"车",value:r.dailyTypical,n:r.n})),"label","value",fmtNum,"horizontal");
@@ -147,7 +317,7 @@ function renderPatternTabs(){
     table=el("div","table-wrap","",c);makeTable(table,["相邻期间","P25 日均比","典型日均比","P75","车型数","有效记录"],comparisonStats.stats.map(r=>[r.label,fmtPct(r.dailyP25),fmtPct(r.dailyTypical),fmtPct(r.dailyP75),fmtInt(r.models),fmtInt(r.n)]),noPeriodData?scopeNote:"当前日期范围没有完整的相邻上市期间比较；请扩大日期范围或调整阶段。");
     const detail=card(container,"上市期间逐车型证据","保留上市期间、阶段、观测天数、应有天数、日均、批次与来源；完整性不足或负值不补倍率。" );
     const dt=el("div","table-wrap","",detail);
-    makeTable(dt,["车型","上市期间","预期开始","预期结束","观测开始","观测结束","阶段","期间总量","观测/应有天数","日均","状态","批次 / 来源"],periods.map((r,i)=>[r.model,launchPeriodLabel(launchPeriodNo(r,i)),dateOnly(r.start),dateOnly(r.end),launchObservedStart(r),launchObservedEnd(r),launchStageText(r),fmtNum(launchPeriodTotal(r)),fmtInt(r.observed)+"/"+fmtInt(r.expected_days),fmtNum(launchPeriodDaily(r)),r.status||"—",String(r.cycle||"")+" · "+String(r.source||"")]),scopeNote||"当前日期范围没有上市期间证据。" );
+    makeTable(dt,["车型","上市期间","预期开始","预期结束","观测开始","观测结束","阶段","截至本周走势","减半确认","期间总量","观测/应有天数","日均","状态","批次 / 来源"],periods.map((r,i)=>[r.model,launchPeriodLabel(launchPeriodNo(r,i)),dateOnly(r.start),dateOnly(r.end),launchObservedStart(r),launchObservedEnd(r),launchStageText(r),shapeLabel(r),weekLabel(r.confirmed_week),fmtNum(launchPeriodTotal(r)),fmtInt(r.observed)+"/"+fmtInt(r.expected_days),fmtNum(launchPeriodDaily(r)),r.status||"—",String(r.cycle||"")+" · "+String(r.source||"")]),scopeNote||"当前日期范围没有上市期间证据。" );
     const compareDetail=card(container,"逐车型相邻期间证据","日均比用于节奏判断；总量比单列，阶段和来源切换会标记为不可比。" );
     const ct=el("div","table-wrap","",compareDetail);
     makeTable(ct,["车型","前一期间","当前期间","前阶段","当前阶段","前/当前总量","前/当前天数","总量比","日均比","状态","前→后来源"],comparisons.map(r=>[r.model,launchPeriodLabel(Number(r.previous_period_no)),launchPeriodLabel(Number(r.period_no)),r.previous_stage||r.stage||"—",r.current_stage||r.stage||"—",fmtNum(r.previous)+" / "+fmtNum(r.current),fmtInt(r.previous_days||r.previous_observed)+" / "+fmtInt(r.current_days||r.current_observed),fmtPct(launchComparisonTotal(r)),fmtPct(launchComparisonDaily(r)),r.status||"—",String(r.previous_source||r.source||"")+" → "+String(r.current_source||r.source||"")]),noPeriodData?scopeNote:"当前日期范围没有相邻期间证据。" );

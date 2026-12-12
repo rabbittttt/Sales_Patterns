@@ -163,7 +163,8 @@ async function ensureFiltersOpen(page) {
 
     await page.locator("#nav-overview").click();
     for (const id of ["overviewInsight", "ratioSummary", "modelCompare", "overviewSignals"]) assert.equal(await page.locator("#" + id).count(), 0, id + " should not be on the homepage");
-    assert.match(await page.locator("#overviewRuleCard").innerText(), /当前范围发现了什么/);
+    assert.match(await page.locator("#overviewRuleCard").innerText(), /候选规律/);
+    assert.match(await page.locator("#ruleScopeNote").innerText(), /可验证 0 .*事后滚动重算/);
 
     await page.locator('[data-metric="留存大定"]').click();
     await page.locator("#modelFilter").selectOption("研究车型A");

@@ -279,6 +279,75 @@ def _comparison(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, 
     }
 
 
+def trajectory(weekly):
+    """Compute one as-of snapshot. A missing week breaks the D1-aligned history."""
+    count = len(weekly)
+    result = dict(shape="未知", recent="未知", weeks=count, reason="连续完整周不足4周")
+    if any(value is None or value < 0 for value in weekly):
+        result.update(reason="缺周或周量不可比", weeks=next(i for i, v in enumerate(weekly) if v is None or v < 0))
+        return result
+    if count < 4:
+        return result
+    peak = max(weekly[:4])
+    if peak <= 0:
+        result.update(reason="首峰非正")
+        return result
+    peak_index = weekly.index(peak)
+    half = next((i for i in range(peak_index + 1, count - 1)
+                 if max(weekly[i:i+2]) <= peak / 2), None)
+    recent = weekly[-3:]
+    level = sum(recent) / 3
+    spread = (max(recent) - min(recent)) / peak
+    change = (recent[-1] - recent[0]) / peak
+    direction = "上升" if change >= .15 else "下降" if change <= -.15 else "持平"
+    result.update(peak=peak, peak_week=peak_index + 1, recent=direction,
+                  recent_level=level, spread=spread, recent_change=change,
+                  half_week=half + 1 if half is not None else None,
+                  confirmed_week=half + 2 if half is not None else None)
+    # A second crest requires a preceding drop and recovery of at least 25% of the initial peak.
+    high = low = weekly[0]
+    dropped = False
+    for index, value in enumerate(weekly[1:], 2):
+        high = max(high, value)
+        if not dropped and high - value >= peak * .25:
+            dropped, low = True, value
+        if dropped:
+            low = min(low, value)
+            if value - low >= peak * .25 and value >= peak * .75:
+                result.update(shape="多峰波动", reason=f"第{index}周回升至首峰75%以上，回撤与反弹均达首峰25%")
+                return result
+    if count >= 6 and min(weekly[-2:]) >= peak * 1.15:
+        result.update(shape="后期增长", reason="第4周后连续两周达到首峰115%")
+    elif half is not None and half - peak_index <= 4 and max(weekly[-2:]) <= peak * .65:
+        result.update(shape="首销后快速回落", reason="峰后4周内开始减半，近两周均不高于首峰65%")
+    elif min(weekly) >= peak * .8 and max(weekly) <= peak * 1.2:
+        result.update(shape="持续稳定", reason="全部周量在首峰的80%至120%之间")
+    else:
+        result.update(reason="尚未满足分型阈值")
+    return result
+
+
+def _annotate_trajectory(periods):
+    weekly = []
+    interrupted = ""
+    for record in periods:
+        week = record["period_no"]
+        if not interrupted and week != len(weekly) + 1:
+            interrupted = f"第{len(weekly)+1}周缺失"
+        if not interrupted and record["status"] != "有效":
+            interrupted = f"第{week}周{record['status']}"
+        if not interrupted and record["source"] != periods[0]["source"]:
+            interrupted = f"第{week}周来源变化"
+        if interrupted:
+            trend = dict(shape="未知", recent="未知", weeks=len(weekly), reason=interrupted)
+        else:
+            weekly.append(record["current"])
+            trend = trajectory(weekly)
+        end = record["launch_end"]
+        trend["provisional"] = not end or record["end"] < end or bool(interrupted)
+        record.update(trend)
+
+
 def build_launch_analysis(panel: Iterable[Mapping[str, Any]] | None) -> dict[str, list[dict[str, Any]]]:
     """Return actual上市后周/月周期明细和相邻周期比较。"""
     groups = _normalise_panel(panel)
@@ -299,6 +368,8 @@ def build_launch_analysis(panel: Iterable[Mapping[str, Any]] | None) -> dict[str
                 record = _period_record(rows, anchor, grain, period_no, launch_end)
                 by_grain[grain].append(record)
                 periods.append(record)
+            if grain == "周":
+                _annotate_trajectory(by_grain[grain])
             for previous, current in zip(by_grain[grain], by_grain[grain][1:]):
                 if current["period_no"] == previous["period_no"] + 1:
                     comparisons.append(_comparison(previous, current))

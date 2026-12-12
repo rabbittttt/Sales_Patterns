@@ -13,7 +13,7 @@ from pathlib import Path
 # Small orders are a first-class measure, but the reader guarantees that they
 # only carry the ``小订阶段`` stage.
 FOCUS_METRICS = ("小订数量", "留存大定", "交车锁单")
-SERIES_FIELDS = ("model", "metric", "stage", "cycle", "source", "date", "value", "life")
+SERIES_FIELDS = ("model", "metric", "stage", "cycle", "source", "date", "value", "life", "launch_start", "small_start")
 
 
 def _load_sibling(name):
@@ -180,7 +180,7 @@ def render_packed_html(serialized, template_dir=None):
     template = (folder / "patterns.html").read_text(encoding="utf-8-sig")
     css = (folder / "patterns.css").read_text(encoding="utf-8-sig")
     js = (folder / "patterns.js").read_text(encoding="utf-8-sig")
-    for name in ("research.js", "forecast.js", "evidence.js"):
+    for name in ("similarity.js", "research.js", "validation_stats.js", "validation.js", "forecast.js", "evidence.js"):
         marker = "// include: " + name
         if marker in js:
             js = js.replace(marker, (folder / name).read_text(encoding="utf-8-sig"))

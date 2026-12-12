@@ -107,6 +107,7 @@ function renderBacktest(profile, evaluation) {
   table.insertBefore(info,table.firstChild);
 }
 function renderForecast() {
+  renderRuleValidation();
   const profile=fillForecastControls();
   const evaluation=profile?scoreBacktests(profile):null;
   const kpis=$("forecastKpis");clear(kpis);

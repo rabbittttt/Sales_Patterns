@@ -89,7 +89,7 @@
 
       <section id="panel-overview" class="page-panel" role="tabpanel" aria-labelledby="nav-overview">
         <section class="card overview-rules" id="overviewRuleCard">
-          <div class="card-heading"><div><h2>当前范围发现了什么</h2><p class="card-subtitle" id="ruleScopeNote"></p></div><button type="button" class="text-button" id="allRules">查看全部研究问题 →</button></div>
+          <div class="card-heading"><div><h2>候选规律</h2><p class="card-subtitle" id="ruleScopeNote"></p></div><button type="button" class="text-button" id="allRules">查看全部研究问题 →</button></div>
           <div id="ruleFindings"></div>
         </section>
         <div id="sourceResearchMap" class="source-research-map" role="region" aria-label="源数据研究地图" aria-live="polite"></div>
@@ -109,7 +109,8 @@
           <button class="subnav-item" role="tab" id="pattern-week" aria-controls="patternPanels" data-pattern="week">周内节奏</button>
           <button class="subnav-item" role="tab" id="pattern-holiday" aria-controls="patternPanels" data-pattern="holiday">节假日</button>
           <button class="subnav-item" role="tab" id="pattern-cycles" aria-controls="patternPanels" data-pattern="cycles">周期比例</button>
-          <button class="subnav-item" role="tab" id="pattern-launch" aria-controls="patternPanels" data-pattern="launch">上市后节奏</button>
+          <button class="subnav-item" role="tab" id="pattern-launch" aria-controls="patternPanels" data-pattern="launch">上市后销量节奏</button>
+          <button class="subnav-item" role="tab" id="pattern-similar" aria-controls="patternPanels" data-pattern="similar">相似走势</button>
           <button class="subnav-item" role="tab" id="pattern-structure" aria-controls="patternPanels" data-pattern="structure">订单结构</button>
           <button class="subnav-item" role="tab" id="pattern-hourly" aria-controls="patternPanels" data-pattern="hourly">分时节奏</button>
           <button class="subnav-item" role="tab" id="pattern-lags" aria-controls="patternPanels" data-pattern="lags">大定到锁单</button>
@@ -136,6 +137,7 @@
       </section>
 
       <section id="panel-forecast" class="page-panel" role="tabpanel" aria-labelledby="nav-forecast" hidden>
+        <section class="card" id="ruleValidation"></section>
         <div class="forecast-warning"><span class="warning-icon" aria-hidden="true">!</span><span>历史规律是预测输入的候选假设。P25/P75表示历史波动范围，不是预测区间；不同规律可能重叠，本页不会自动连乘系数。</span></div>
         <div class="forecast-layout">
           <div class="forecast-main">

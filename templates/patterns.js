@@ -37,6 +37,7 @@ const state = {
   start:"", end:"", grain:"月", launchGrain:"周", compare:false, search:"", pageNo:0,
   forecastModel:"", forecastGrain:"月", profileKey:"",
   libraryTable:"rules", libraryMetric:"__ALL__", libraryCategory:"__ALL__", libraryStage:"__ALL__",libraryGrain:"__ALL__",
+  yearWindow:"28", similarModel:"", similarDays:"28", similarMode:"normalized", similarEnd:"", similarPeer:"",
   sourceCurve:"", sourceHourMetric:"", sourceHourStage:""
 };
 const $ = id => document.getElementById(id);
@@ -370,18 +371,18 @@ function makeTrendPoints(series, grain) {
     return {...b,observed:b.dates.size,expected};
   });
 }
-function renderLine(container,points,title,color,grain) {
+function renderLine(container,points,title,color,grain,comparison=null,axisFormat=fmtInt) {
   clear(container);el("div","chart-box-title",title,container);
   if(!points.length){chartEmpty(container,"当前车型、阶段和日期范围内没有观测。");return;}
   const w=Math.max(320,Math.min(850,container.clientWidth||(innerWidth<850?innerWidth-54:innerWidth-300))),h=250,left=60,right=22,top=12,bottom=43,pw=w-left-right,ph=h-top-bottom;
   const svg=sEl("svg",{viewBox:"0 0 "+w+" "+h,class:"chart-svg",role:"img","aria-label":title+"趋势图"});
-  const values=points.map(p=>p.value),lo=Math.min(0,...values),hi=Math.max(0,...values);
+  const values=points.map(p=>p.value).concat(comparison||[]),lo=Math.min(0,...values),hi=Math.max(0,...values);
   const span=(hi-lo)||1,pad=span*.08,min=lo<0?lo-pad:0,max=hi+pad;
   const y=v=>top+(max-v)/(max-min)*ph;
   for(let i=0;i<=4;i++){
     const val=max-(max-min)*i/4,yy=top+ph*i/4;
     svg.appendChild(sEl("line",{x1:left,y1:yy,x2:w-right,y2:yy,class:"chart-gridline"}));
-    svg.appendChild(sEl("text",{x:left-8,y:yy+3,"text-anchor":"end",class:"chart-label"},integerFmt.format(val)));
+    svg.appendChild(sEl("text",{x:left-8,y:yy+3,"text-anchor":"end",class:"chart-label"},axisFormat(val)));
   }
   svg.appendChild(sEl("line",{x1:left,y1:top+ph,x2:w-right,y2:top+ph,class:"chart-axis"}));
   const x=i=>points.length===1?left+pw/2:left+i*pw/(points.length-1);
@@ -400,6 +401,11 @@ function renderLine(container,points,title,color,grain) {
     const p=points[i],label=String(p.key).length>7?String(p.key).slice(0,7):String(p.key);
     svg.appendChild(sEl("text",{x:x(i),y:h-16,"text-anchor":i===0?"start":i===points.length-1?"end":"middle",class:"chart-label"},label));
   });
+  if(comparison){
+    const series=comparison.map((v,i)=>(i?"L":"M")+x(i)+" "+y(v)).join(" ");
+    const other=sEl("path",{d:series,class:"chart-series","stroke-dasharray":"6 4"});
+    other.style.stroke="#007d70";svg.appendChild(other);
+  }
   container.appendChild(svg);
   const coverage=points.map(p=>p.observed+"/"+p.expected).filter(x=>x!=="1/1");
   const caption=el("div","chart-caption","");caption.textContent="观测周期 "+points.length+" 个；每点合计所选车型在该口径、阶段下的观测值。未观测日期不补零。"+(coverage.length?" 周/月/年内有效日期覆盖可能不完整。":"");
@@ -705,6 +711,7 @@ function launchComparisonStats(rows){
   const stats=[...groups.entries()].map(([label,items])=>{const daily=summary(items.map(r=>({model:r.model,cycle:r.cycle,value:r.dailyValue})),"value"),total=summary(items.map(r=>({model:r.model,cycle:r.cycle,value:r.totalValue})),"value");return {label,periodNo:Number(items[0].period_no),dailyTypical:daily.typical,dailyP25:daily.p25,dailyP75:daily.p75,totalTypical:total.typical,models:daily.models,n:daily.samples};}).sort((a,b)=>a.periodNo-b.periodNo);
   return {valid,stats};
 }
+// include: similarity.js
 // include: research.js
 function renderCoverage(){
   const c=$("overviewCoverage");clear(c);
@@ -782,15 +789,8 @@ function renderSourceMap(){
   for(const [pattern,title,detail] of options){const button=el("button","research-entry","",grid);button.type="button";el("strong","",title,button);el("span","",detail,button);button.addEventListener("click",()=>activatePattern(pattern));}
 }
 
-function renderRuleFindings(){
-  const c=$("ruleFindings");clear(c);
-  $("ruleScopeNote").textContent="随当前全部筛选重新统计。比例为车型等权中位数；历史重复与预测有效性分别判断。";
-  const candidates=scopedFindings();
-  const table=el("div","table-wrap","",c);
-  makeTable(table,["研究问题","典型比例","历史波动 P25—P75","样本覆盖","判断"],candidates.map(r=>[r.title,fmtPct(r.stats.typical),fmtPct(r.stats.p25)+"—"+fmtPct(r.stats.p75),r.stats.models+"车型 / "+r.stats.samples+"记录 / "+r.years+"年",r.stats.models>=3&&r.years>=2?"跨车型跨年线索；待预测验证":"局部历史线索；待扩充验证"]),"当前范围还没有满足完整性要求的规律样本。可先研究阶段进度或核对数据覆盖。");
-  const trs=table.querySelectorAll("tbody tr");candidates.forEach((r,i)=>{const td=trs[i]?.cells[0];if(!td)return;td.replaceChildren();const button=el("button","text-button",r.title,td);button.type="button";button.addEventListener("click",()=>activatePattern(r.pattern));});
-  const note=el("p","note-line",meta.sample?"当前为样例数据，结果用于验证研究流程。":"跨车型同向仍需检查车型构成、年份和批次；以上不是已验证预测系数。",c);
-}
+// include: validation_stats.js
+// include: validation.js
 function scopedFindings(){
   const items=[
     {pattern:"week",title:"周末日均是工作日的多少？",records:weeklyStats(state.metric).valid.map(r=>({...r,start:r.week})),field:"ratio"},
@@ -807,7 +807,7 @@ function libraryDefinitions(){
   const periodColumns=[["role","环节"],["metric","指标"],["stage","阶段"],["kind","周期"],["transition","周期转换"],["dimension","分类维度"],["category","类别"],["models","车型数"],["pairs","比较对数"],["periods","不同周期"],["years","年份数"],["ratio","总量比","pct"],["daily_ratio","日均比","pct"],["p25","周期P25","pct"],["p75","周期P75","pct"],["above100","高于100%占比","pct"],["yearly","分年日均比"],["evidence","证据说明"],["status","状态"]];
   const raw=(key)=>result[key]||[];
   const def=(key,title,records,columns,note)=>({key,title,records,columns,note});
-  const launchFields=[["period_no","上市第N期"],["grain","上市粒度"],["start","开始"],["end","结束"],["observed_start","观测开始"],["observed_end","观测结束"],["current","本期观测量","num"],["daily_avg","日均量","num"],["observed","观测天数"],["expected_days","应有天数"],["status","状态"]];
+  const launchFields=[["shape","截至本周分型"],["recent","近期走势"],["weeks","连续周数"],["peak_week","首峰周"],["peak","首峰量"],["half_week","减半起点"],["confirmed_week","减半确认周"],["reason","判断依据"],["period_no","上市第N期"],["grain","上市粒度"],["start","开始"],["end","结束"],["observed_start","观测开始"],["observed_end","观测结束"],["current","本期观测量","num"],["daily_avg","日均量","num"],["observed","观测天数"],["expected_days","应有天数"],["status","状态"]];
   return [
     def("rules","规律汇总与跨年验证",rules,ruleColumns,"随当前筛选重算的车型等权中位数；历史分布与预测验证分开判断。"),
     def("months","各月变化证据",data.monthly_profiles||[],[["category","车型组"],["metric","指标"],["stage","阶段"],["month","月份"],["daymean","单车型日均中位数","num"],["models","完整月车型数"],["complete","完整车型月数"],["pairmodels","相邻月车型数"],["pairs","相邻月比较对数"],["periods","不同年月数"],["years","年份数"],["ratio","总量占上月","pct"],["daily","日均占上月","pct"],["above","上升占比","pct"],["yearly","分年日均比"],["conclusion","证据判断"]],"每组、指标和阶段均保留1—12月；1月比较上年12月。不同月份车型构成可能不同，不以月度绝对量直接判定淡旺季。"),
@@ -832,6 +832,7 @@ function libraryDefinitions(){
     def("lags","锁单滞后完整明细",raw("lock_lags"),[...base,["brand","品牌"],["segment","产品档位"],["energy","能源类型"],["lag","滞后天数"],["pairs","共同日期数"],["start","开始"],["end","结束"],["level_corr","水平相关","corr"],["change_corr","日变化相关","corr"],["change_pairs","变动对数"],["deposit_source","大定来源"],["lock_source","锁单来源"],["status","说明"]],"0—3天使用共同非负日期；相关性不是逐单转化率，也不是锁单预测系数。"),
     def("comparisons","周期比例完整明细",raw("period_comparisons"),[...base,["brand","品牌"],["segment","产品档位"],["energy","能源类型"],["role","环节"],["kind","周期"],["transition","周期转换"],["start","本期开始"],["end","本期结束"],["previous_start","前期开始"],["previous_end","前期结束"],["current","本期量","num"],["previous","前期量","num"],["current_days","本期天数"],["current_observed","本期有效日"],["previous_days","前期天数"],["previous_observed","前期有效日"],["ratio","总量比","pct"],["daily_ratio","日均比","pct"],["holiday_adjusted_days","假期调休日"],["current_negative_days","本期负值日"],["previous_negative_days","前期负值日"],["status","状态"]],"包括缺前期、缺日、前期为零和负值等不可比记录，保留完整前后日期。"),
     def("profiles","预测辅助完整记录",profiles,[...base,["grain","预测周期"],["cutoff","评估截至"],["target_start","目标开始"],["target_end","目标结束"],["baseline","基准预测","num"],["estimate","规律预测","num"],["factor","历史日均倍率","pct"],["p25","倍率P25","pct"],["p75","倍率P75","pct"],["train_samples","训练样本"],["test_samples","共同回测样本"],["wape","规律WAPE","pct"],["baseline_wape","基准WAPE","pct"],["bias","预测偏差","pct"],["status","适用状态"],["tail_note","尾期说明"],["evaluation_status","评估状态"],["method","规则方法"]],"预测状态、训练数量、基准得分和适用边界按同次后端计算保留；没有有效评分时不视为已验证。"),
+    def("ruleValidation","候选规律验证明细",raw("rule_validation"),[["rule","候选规律"],["method","验证方式"],["model","车型"],["metric","指标"],["stage","阶段"],["start","验证开始"],["end","验证结束"],["actual","实绩","source"],["baseline","简单基准","source"],["prediction","规律估计","source"],["unit","口径"],["denominator","比例分母"],["status","状态"],["cutoff","当时截止"],["train_end","训练最晚日"],["train_n","训练样本"],["train_models","训练车型"],["train_periods","训练期数"],["factor","参数"],["basis","估计方法"],["cycle","批次"],["source","来源"]],"事后滚动重算 · 每次只用截止日已结束的样本。"),
     def("backtests","预测回测完整记录",backtests,[...base,["grain","周期"],["origin","评估截至"],["target_start","目标开始"],["target_end","目标结束"],["actual","实际量","num"],["baseline","基准预测","num"],["predicted","规律预测","num"],["train_samples","训练样本"]],"按同车型、指标、阶段、批次和来源保留每个留出窗口，不限当前选中的预测画像。")
   ];
 }
@@ -846,7 +847,8 @@ function libraryColumns(table){
 function libraryRows(){
   const table=currentLibrary();
   const grainMatches=r=>state.libraryGrain==="__ALL__"||(r.grain||r.kind)===state.libraryGrain;
-  if(table.key==="rules")return scopedFindings().map(r=>({category:state.model!=="__ALL__"?state.model:state.category,metric:state.metric,stage:state.stage,pattern:r.title,typical:r.stats.typical,p25:r.stats.p25,p75:r.stats.p75,models:r.stats.models,samples:r.stats.samples,periods:r.stats.periods,years:r.years,conclusion:"当前范围描述",validation_status:"待预测验证",detail_sheet:r.pattern}));
+  if(table.key==="ruleValidation")return validationRows().map(r=>({...r,reference:validationReference(r)}));
+  if(table.key==="rules")return validationCandidates().filter(item=>item.finding).map(item=>{const r=item.finding;return ({category:state.model!=="__ALL__"?state.model:state.category,metric:state.metric,stage:state.stage,pattern:r.title,typical:r.stats.typical,p25:r.stats.p25,p75:r.stats.p75,models:r.stats.models,samples:r.stats.samples,periods:r.stats.periods,years:r.years,conclusion:"当前范围描述",validation_status:ruleVerdict(item),detail_sheet:r.pattern});});
   if(table.key==="coverage"){
     const series=currentSeries(state.metric),dates=series.map(r=>r.date).sort();
     return [{metric:state.metric,stage:state.stage,models:unique(series.map(r=>r.model)).length,observations:series.length,dates:unique(dates).length,start:dates[0],end:dates[dates.length-1]}];
@@ -986,7 +988,7 @@ function announce(message){
   node.textContent=message;node.classList.add("is-visible");
   statusTimer=setTimeout(()=>node.classList.remove("is-visible"),5000);
 }
-const routeKeys=["page","pattern","metric","category","model","stage","start","end","grain","launchGrain","compare","evidence","forecastModel","forecastGrain","profileKey","libraryTable","libraryMetric","libraryCategory","libraryStage","libraryGrain","sourceCurve","sourceHourMetric","sourceHourStage","search","pageNo"];
+const routeKeys=["page","pattern","metric","category","model","stage","start","end","grain","launchGrain","compare","evidence","forecastModel","forecastGrain","profileKey","libraryTable","libraryMetric","libraryCategory","libraryStage","libraryGrain","sourceCurve","sourceHourMetric","sourceHourStage","yearWindow","similarModel","similarMode","similarDays","similarEnd","similarPeer","search","pageNo"];
 const routeDefaults={...state};
 function saveRoute(push){
   if(restoringRoute)return;
@@ -1006,7 +1008,7 @@ function restoreRoute(){
   if(!Number.isSafeInteger(state.pageNo)||state.pageNo<0)state.pageNo=0;
   if(!hash.includes("=")&&["overview","patterns","forecast","evidence"].includes(hash))state.page=hash;
   if(!metricByKey.get(state.metric)?.available)state.metric=defaultMetric.key;
-  if(!["months","week","launch","holiday","cycles","structure","hourly","lags"].includes(state.pattern))state.pattern="months";
+  if(!["months","week","launch","holiday","cycles","structure","hourly","similar","lags"].includes(state.pattern))state.pattern="months";
   if(!["daily","lags","library"].includes(state.evidence))state.evidence="daily";
   if(!["日","周","月","年"].includes(state.grain))state.grain="月";
   if(!["周","月"].includes(state.launchGrain))state.launchGrain="周";
@@ -1128,7 +1130,7 @@ $("modelFilter").addEventListener("change",e=>{state.model=e.target.value;update
 $("stageFilter").addEventListener("change",e=>{state.stage=e.target.value;refresh();});
 $("dateStart").addEventListener("change",applyDates);
 $("dateEnd").addEventListener("change",applyDates);
-$("resetFilters").addEventListener("click",()=>{metricDateWindows.clear();domainLastPatterns.clear();state.libraryGrain="__ALL__";state.metric=defaultMetric.key;state.category="__ALL__";state.model="__ALL__";state.stage="";state.start="";state.end="";state.grain="月";state.launchGrain="周";state.compare=false;$("trendGrain").value="月";$("launchGrain").value="周";$("compareMetrics").checked=false;$("evidenceSearch").value="";state.search="";state.pageNo=0;clearDateError();updateFilters(true);if(state.page==="patterns"&&(state.pattern==="launch"||state.pattern==="holiday"))syncPatternStage(state.pattern);refresh();announce("已恢复默认口径、车型和日期范围。");});
+$("resetFilters").addEventListener("click",()=>{metricDateWindows.clear();domainLastPatterns.clear();state.libraryGrain="__ALL__";state.metric=defaultMetric.key;state.category="__ALL__";state.model="__ALL__";state.stage="";state.start="";state.end="";state.grain="月";state.launchGrain="周";Object.assign(state,{yearWindow:"28",similarModel:"",similarDays:"28",similarMode:"normalized",similarEnd:"",similarPeer:""});state.compare=false;$("trendGrain").value="月";$("launchGrain").value="周";$("compareMetrics").checked=false;$("evidenceSearch").value="";state.search="";state.pageNo=0;clearDateError();updateFilters(true);if(state.page==="patterns"&&(state.pattern==="launch"||state.pattern==="holiday"))syncPatternStage(state.pattern);refresh();announce("已恢复默认口径、车型和日期范围。");});
 $("trendGrain").addEventListener("change",e=>{state.grain=e.target.value;refresh();});
 $("compareMetrics").addEventListener("change",e=>{state.compare=e.target.checked;refresh();});
 $("launchGrain").addEventListener("change",e=>{state.launchGrain=e.target.value;refresh();});
