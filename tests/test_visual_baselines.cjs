@@ -27,6 +27,11 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     await axis.waitFor();
     assert.match(page.url(), /pattern=holiday/);
     assert.ok(await axis.locator(".bar-row").count(), "holiday fixture must render a chart");
+    if (process.argv.includes("--functional")) {
+      await axis.locator(".bar-row").first().waitFor({state:"visible"});
+      console.log("Holiday chart and metric navigation passed.");
+      return;
+    }
     await page.evaluate(() => document.fonts.ready);
     for (const [name, region] of [["sidebar",page.locator(".sidebar-filters")],["holiday-axis",axis]]) {
       const current = path.join(folder, name+".png");
