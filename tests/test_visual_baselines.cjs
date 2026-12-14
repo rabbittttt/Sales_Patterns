@@ -30,7 +30,9 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     await page.evaluate(() => document.fonts.ready);
     for (const [name, region] of [["sidebar",page.locator(".sidebar-filters")],["holiday-axis",axis]]) {
       const current = path.join(folder, name+".png");
-      await region.screenshot({path:current, animations:"disabled"});
+      // The temporary navigation message can cover chart labels during capture.
+      await region.screenshot({path:current, animations:"disabled",
+        style:"#actionStatus { visibility: hidden !important; transition: none !important }"});
       const expected = path.join(golden, name+".png");
       if (process.argv.includes("--update")) {
         await fs.mkdir(golden,{recursive:true});
@@ -41,7 +43,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         assert.equal(check.status,0,(check.stderr || check.error || "")+" "+name);
       }
     }
-    console.log("Sidebar and holiday chart baselines passed.");
+    console.log("Filter bar and holiday chart baselines passed.");
   } finally {
     await browser.close();
     await fs.rm(folder,{recursive:true,force:true});
