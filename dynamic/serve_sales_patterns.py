@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,63 @@ APP = "sales-patterns"
 
 def log(message):
     print(time.strftime("[%Y-%m-%d %H:%M:%S] ") + message, flush=True)
+
+
+def _lock_build(handle):
+    """An OS lock is released even if the monitor is killed mid-build."""
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _cleanup_builds(output, timeout, logger):
+    # A child can outlive the monitor. Give it at least a full build timeout.
+    cutoff = time.time() - max(3600, timeout)
+    try:
+        if output.resolve() != output:
+            return
+        candidates = list(output.glob(".sales-build-*"))
+    except (OSError, RuntimeError) as exc:
+        logger(f"无法检查临时构建目录：{exc}")
+        return
+    for folder in candidates:
+        if not re.fullmatch(r"\.sales-build-[a-z0-9_]{8}", folder.name):
+            continue
+        try:
+            info = folder.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_mtime > cutoff
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                continue
+            files = list(folder.iterdir())
+            marker = folder / ".active"
+            for path in files:
+                info = path.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_mtime > cutoff
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        or (path == marker and info.st_size != 0)
+                        or (path.name not in {REPORT_NAME, marker.name}
+                            and not re.fullmatch(r"\.sales-web-[a-z0-9_]{8}\.html", path.name))):
+                    break
+            else:
+                if marker in files:
+                    # No monitor ever reuses an existing directory. A successful
+                    # probe is final; close before removing the file on Windows.
+                    with marker.open("r+b") as handle:
+                        try:
+                            _lock_build(handle)
+                        except OSError:
+                            continue
+                for path in files:
+                    path.unlink()
+                folder.rmdir()
+                logger(f"已清理遗留销量规律构建目录：{folder.name}")
+        except FileNotFoundError:
+            continue
+        except (OSError, RuntimeError) as exc:
+            logger(f"临时构建目录暂未清理，下次重试：{exc}")
 
 
 def path_id(path):
@@ -160,6 +218,7 @@ class Monitor:
         self.stable_seconds = stable_seconds
         self.build_timeout_seconds = build_timeout_seconds
         self._build_directory = None
+        self._build_lock = None
         self._build_started = None
         self._placeholder = "正在更新…"
         self.clock = clock
@@ -391,7 +450,10 @@ class Monitor:
         self._build_changed = False
         try:
             self.report_path.parent.mkdir(parents=True, exist_ok=True)
+            _cleanup_builds(self.output_dir, self.build_timeout_seconds, self.logger)
             self._build_directory = tempfile.TemporaryDirectory(prefix=".sales-build-", dir=self.output_dir)
+            self._build_lock = (Path(self._build_directory.name) / ".active").open("x+b")
+            _lock_build(self._build_lock)
             self._build_started = now
             self._process = self.start_process(Path(self._build_directory.name))
         except OSError as exc:
@@ -402,6 +464,9 @@ class Monitor:
         self.logger("输入已稳定，正在生成报告")
 
     def _cleanup_build(self):
+        if self._build_lock is not None:
+            self._build_lock.close()
+            self._build_lock = None
         directory, self._build_directory = self._build_directory, None
         if directory is not None:
             try:

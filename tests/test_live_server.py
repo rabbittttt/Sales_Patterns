@@ -103,6 +103,43 @@ class MonitorTests(unittest.TestCase):
         self.finish(monitor)
         return monitor
 
+    def test_build_reclaims_abandoned_reports_but_skips_running_or_unrecognized_folders(self):
+        root = self.root / "output_file"
+        first = self.monitor()
+        self.tick(first, 0)
+        self.tick(first, 60)
+        active = self.candidate.parent
+        self.candidate.write_bytes(b"still writing")
+
+        def age(folder):
+            for path in [*folder.iterdir(), folder]:
+                os.utime(path, (1000000000, 1000000000))
+
+        age(active)
+        folders = [root / (".sales-build-" + suffix) for suffix in
+                   ("abcde123", "abcde124", "abcde125", "abcde126", "backup")]
+        abandoned, legacy, recent, unknown, custom = folders
+        for folder in folders:
+            folder.mkdir()
+            (folder / live.REPORT_NAME).write_bytes(b"generated")
+        (abandoned / ".active").touch()
+        (legacy / ".sales-web-abcdefgh.html").touch()
+        (unknown / "notes.txt").touch()
+        for folder in (abandoned, legacy, unknown, custom):
+            age(folder)
+
+        second = self.monitor()
+        self.tick(second, 60)
+        self.tick(second, 120)
+        self.assertEqual(second.state, "building")
+        self.assertFalse(abandoned.exists())
+        self.assertFalse(legacy.exists())
+        for folder in (active, recent, unknown, custom):
+            self.assertTrue((folder / live.REPORT_NAME).is_file())
+        first.stop()
+        self.assertFalse(active.exists())
+        self.assertEqual(self.source.read_bytes(), b"initial synthetic input")
+
     def test_initial_generation_waits_60_seconds_even_with_existing_report(self):
         old = report("a" * 64, "previous input")
         self.output.write_bytes(old)
