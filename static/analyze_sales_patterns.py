@@ -864,6 +864,71 @@ def month_progress_analysis(panel):
     return output
 
 
+MONTH_SEGMENTS=(('early','上旬',1,10),('middle','中旬',11,20),('late','下旬',21,31))
+
+def month_segment_analysis(panel):
+    """Compare early, middle and late month daily levels with the same month's mean."""
+    output=[]
+    fields=('model','metric','stage','cycle','source')
+    for key,records in group(panel,fields).items():
+        months=defaultdict(list)
+        for row in records:
+            months[(row['date'].year,row['date'].month)].append(row)
+        for (year,month),items in sorted(months.items()):
+            count=calendar.monthrange(year,month)[1]
+            by_day={r['date']:r['value'] for r in items}
+            duplicate=len(by_day)!=len(items)
+            negative=any(v<0 for v in by_day.values())
+            total=sum(by_day.values())
+            status=('同日期重复，需核对' if duplicate else '月份不完整' if len(by_day)!=count
+                    else '月份含负值' if negative else '整月为零' if total==0 else '有效')
+            month_mean=total/count if status=='有效' else None
+            row=dict(zip(fields,key),year=year,month=month,start=date(year,month,1),end=date(year,month,count),
+                     observed=len(by_day),expected_days=count,month_mean=month_mean,status=status)
+            for name,_,first,last in MONTH_SEGMENTS:
+                values=[by_day[date(year,month,d)] for d in range(first,min(last,count)+1)] if month_mean else []
+                row[name+'_mean']=mean(values) if values else None
+                row[name+'_index']=mean(values)/month_mean if values else None
+            output.append(row)
+    return output
+
+
+def quarter_end_analysis(panel):
+    """Compare each quarter-end month with the months on both sides.
+
+    The previous and following months form a two-sided control, so a steady
+    rise or decline after launch largely cancels out.  The following month is
+    later than the quarter end: the ratio explains history only and is never a
+    rolling forecast input.
+    """
+    output=[]
+    fields=('model','metric','stage','cycle','source')
+    for key,records in group(panel,fields).items():
+        months=defaultdict(list)
+        for row in records:
+            months[(row['date'].year,row['date'].month)].append(row)
+        for year,month in sorted(ym for ym in months if ym[1]%3==0):
+            parts=[]
+            for y,m in ((year,month-1),(year,month),(year+1,1) if month==12 else (year,month+1)):
+                items=months.get((y,m),[]); by_day={r['date']:r['value'] for r in items}
+                count=calendar.monthrange(y,m)[1]
+                parts.append(dict(start=date(y,m,1),end=date(y,m,count),days=count,total=sum(by_day.values()),
+                                  duplicate=len(by_day)!=len(items),complete=len(by_day)==count,
+                                  negative=any(v<0 for v in by_day.values())))
+            before,current,after=parts
+            status=('同日期重复，需核对' if any(p['duplicate'] for p in parts)
+                    else '季末月或前后月不完整' if not all(p['complete'] for p in parts)
+                    else '含负值' if any(p['negative'] for p in parts)
+                    else '前后月为零' if before['total']<=0 or after['total']<=0 else '有效')
+            means=[p['total']/p['days'] for p in parts] if status in ('有效','前后月为零') else None
+            control=(means[0]+means[2])/2 if status=='有效' else None
+            output.append(dict(zip(fields,key),year=year,quarter=month//3,month=month,
+                start=before['start'],end=after['end'],last_start=current['start'],last_end=current['end'],
+                month_means=means,control_mean=control,last_mean=means[1] if control else None,
+                ratio=means[1]/control if control else None,status=status))
+    return output
+
+
 def extended_analysis(panel,cal):
     comparisons=period_comparisons(panel,cal)
     model_rows=[]
@@ -873,7 +938,9 @@ def extended_analysis(panel,cal):
                                metrics='、'.join(sorted({r['metric'] for r in rs}))))
     return dict(period_comparisons=comparisons,period_summary=summarize_comparisons(comparisons),
                 lock_lags=lock_lag_analysis(panel),model_classes=model_rows,
-                month_progress=month_progress_analysis(panel))
+                month_progress=month_progress_analysis(panel),
+                month_segments=month_segment_analysis(panel),
+                quarter_end=quarter_end_analysis(panel))
 
 
 def sha256_file(path):
@@ -1001,9 +1068,11 @@ def main():
     log('正在计算周期环比、车型分类和锁单滞后...')
     stage=time.perf_counter()
     result.update(extended_analysis(panel,c))
-    launch_analysis=load_component(launch_path,'sales_launch_patterns').build_launch_analysis(panel)
+    launch_module=load_component(launch_path,'sales_launch_patterns')
+    launch_analysis=launch_module.build_launch_analysis(panel)
     result['launch_periods']=launch_analysis['periods']
     result['launch_pacing']=launch_analysis['comparisons']
+    result['launch_handoffs']=launch_module.build_launch_handoffs(panel)
     log(f"上市后销量节奏：{len(result['launch_periods'])} 个周期、{len(result['launch_pacing'])} 条相邻比较，留存大定与锁单分别计算；小订仅保留小订期")
     log(f'周期比较、车型分类和锁单滞后计算完成，用时 {time.perf_counter()-stage:.1f} 秒')
 

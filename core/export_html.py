@@ -13,7 +13,7 @@ from pathlib import Path
 # Small orders are a first-class measure, but the reader guarantees that they
 # only carry the ``小订阶段`` stage.
 FOCUS_METRICS = ("小订数量", "留存大定", "交车锁单")
-SERIES_FIELDS = ("model", "metric", "stage", "cycle", "source", "date", "value", "life", "launch_start", "small_start")
+SERIES_FIELDS = ("model", "metric", "stage", "cycle", "source", "date", "value", "life", "launch_start", "launch_end", "small_start")
 
 
 def _load_sibling(name):

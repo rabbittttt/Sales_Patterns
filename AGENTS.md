@@ -15,7 +15,7 @@
 - Python：`python -m unittest discover -s tests -p "test*.py"`
 - 实际运行：`python static/analyze_sales_patterns.py`（只读共享输入，输出到本项目）。
 - 动态服务改动须验证扫描/稳定时序、失败后保留上次结果、原始输入只读及静态入口兼容。
-- 改动交互时运行适用的 `tests/*.cjs`；Node/Playwright 仅为开发依赖，不能成为生产运行依赖。
+- 改动交互时运行适用的 `tests/*.cjs`；Node/Playwright 仅为开发依赖，不能成为生产运行依赖。用 `PLAYWRIGHT_MODULE` 指向已安装的 playwright 模块、`BROWSER_BINARY` 指向本机 Chrome。`test_visual_baselines.cjs` 需要先用 `tests/make_smoke_input.py` 生成合成工作簿并构建网页；`test_ui_workflow.cjs` 使用本机输入构建的网页。本机输入是测试数据，网页上的数值只用于核对功能，不作为业务结论。
 
 ## GitHub 同步完成条件
 

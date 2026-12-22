@@ -385,8 +385,99 @@ def build_launch_pacing(panel: Iterable[Mapping[str, Any]] | None) -> list[dict[
     return build_launch_analysis(panel)["comparisons"]
 
 
+# ---------------------------------------------------------------------------
+# 首销结束前后：首销末7天与平销开头7/28天的日均衔接。
+
+HANDOFF_HORIZONS = (7, 28)
+
+
+def _window(by_day: Mapping[date, dict[str, Any]], start: date, end: date) -> dict[str, Any]:
+    days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
+    observed = [by_day[day] for day in days if day in by_day]
+    values = [float(row["value"]) for row in observed]
+    complete = len(observed) == len(days)
+    negative = any(value < 0 for value in values)
+    return {"start": start, "end": end, "observed": len(observed), "total": sum(values),
+            "complete": complete, "negative": negative,
+            "sources": sorted({row["source"] for row in observed}),
+            "mean": sum(values) / len(days) if complete and not negative else None}
+
+
+def _handoff_status(before: Mapping[str, Any], after: Mapping[str, Any],
+                    launch_days: int, horizon: int) -> str:
+    if launch_days < 7:
+        return "首销不足7天"
+    if not before["complete"]:
+        return "首销末周缺失或不完整"
+    if before["negative"]:
+        return "首销末周含负值"
+    if not after["complete"]:
+        return f"首销后{horizon}天缺失或不完整"
+    if after["negative"]:
+        return f"首销后{horizon}天含负值"
+    if len(before["sources"]) != 1 or before["sources"] != after["sources"]:
+        return "来源切换不可比"
+    if before["total"] <= 0:
+        return "首销末周为零"
+    return "有效"
+
+
+def _handoff(rows: list[dict[str, Any]], anchor: date, launch_end: date | None) -> dict[str, Any] | None:
+    by_day = {row["date"]: row for row in rows}
+    if launch_end is None or not any(day > launch_end for day in by_day):
+        return None
+    launch_days = (launch_end - anchor).days + 1
+    before = _window(by_day, launch_end - timedelta(days=6), launch_end)
+    first = rows[0]
+    record: dict[str, Any] = {
+        "model": first.get("model", ""), "metric": first.get("metric"),
+        "stage": "首销→平销", "previous_stage": "首销", "current_stage": "平销",
+        "cycle": anchor.isoformat(), "launch_start": anchor, "launch_end": launch_end,
+        "launch_days": launch_days, "sheet": first.get("sheet", DAILY_SHEET),
+        "brand": first.get("brand", "未提供"), "segment": first.get("segment", "未提供"),
+        "energy": first.get("energy", "未提供"),
+        "source": "；".join(before["sources"]), "previous_source": "；".join(before["sources"]),
+        "start": before["start"], "before_start": before["start"], "before_end": before["end"],
+        "before_total": before["total"], "before_observed": before["observed"],
+        "before_mean": before["mean"], "after_start": launch_end + timedelta(days=1),
+    }
+    for horizon in HANDOFF_HORIZONS:
+        after = _window(by_day, launch_end + timedelta(days=1), launch_end + timedelta(days=horizon))
+        status = _handoff_status(before, after, launch_days, horizon)
+        record.update({
+            f"after{horizon}_end": after["end"], f"after{horizon}_total": after["total"],
+            f"after{horizon}_observed": after["observed"], f"after{horizon}_mean": after["mean"],
+            f"ratio{horizon}": after["mean"] / before["mean"] if status == "有效" else None,
+            f"status{horizon}": status,
+        })
+        if horizon == HANDOFF_HORIZONS[0]:
+            record["current_source"] = "；".join(after["sources"])
+    record.update(end=record["after7_end"], status=record["status7"])
+    return record
+
+
+def build_launch_handoffs(panel: Iterable[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
+    """Compare each batch's first flat-sale days with its final launch week.
+
+    Windows are anchored on the launch end date, so batches with different
+    launch lengths stay comparable.  Gaps, negatives and source switches keep
+    their evidence row but never produce a ratio.
+    """
+    handoffs = []
+    for key, rows in _normalise_panel(panel).items():
+        rows.sort(key=lambda row: row["date"])
+        ends = {row["launch_end"] for row in rows}
+        if len(ends) > 1:
+            raise ValueError("上市批次首销结束日期冲突，无法静默合并：" + repr(key))
+        record = _handoff(rows, rows[0]["launch_start"], next(iter(ends)))
+        if record is not None:
+            handoffs.append(record)
+    handoffs.sort(key=lambda row: (row["model"], row["metric"], row["cycle"]))
+    return handoffs
+
+
 analyze_launch_pacing = build_launch_pacing
 analyze_launch = build_launch_analysis
 
-__all__ = ["TARGET_METRICS", "build_launch_analysis", "build_launch_pacing",
+__all__ = ["TARGET_METRICS", "build_launch_analysis", "build_launch_pacing", "build_launch_handoffs",
            "analyze_launch", "analyze_launch_pacing"]

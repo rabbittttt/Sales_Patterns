@@ -554,7 +554,8 @@ async function capture(page, filename) {
           const bounds = await p.locator(".nav-item").evaluateAll(nodes => nodes.map(e => ({width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,right:e.getBoundingClientRect().right,left:e.getBoundingClientRect().left})));
           assert.ok(bounds.every(r => r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= width));
           const inputs = await p.locator("#categoryFilter,#modelFilter,#stageFilter,#dateStart,#dateEnd,#exportCsv").evaluateAll(nodes => nodes.map(e => e.getBoundingClientRect().height));
-          assert.ok(inputs.every(height => height >= 44));
+          // The page panel may still be finishing its 180 ms entrance shift; float rects then differ by ~0.00003 px.
+          assert.ok(inputs.every(height => Math.round(height * 100) / 100 >= 44), "touch inputs at " + width + "×" + height + ": " + JSON.stringify(inputs));
         }
         await p.close();
       });

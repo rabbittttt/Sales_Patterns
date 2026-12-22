@@ -7,8 +7,10 @@ from unittest import TestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.launch_patterns import build_launch_handoffs
 from core.rule_validation import (
-    CANCELLATION, CONVERSION, LAUNCH, MONTH, MONTH_END, PRESALE, WEEK, build_rule_validation,
+    CANCELLATION, CONVERSION, FIRST_WEEK, HANDOFF, LAUNCH, LAUNCH_END, MONTH, MONTH_END, PRESALE, WEEK,
+    build_rule_validation,
 )
 from static.analyze_sales_patterns import analyze, period_comparisons
 
@@ -117,6 +119,63 @@ class RuleValidationTests(TestCase):
         panel.pop(-9)
         self.assertNotIn(CONVERSION, last())
         self.assertNotIn(PRESALE, last())
+
+    def test_first_week_and_launch_close_follow_each_batch_window(self):
+        panel = []
+        for model, month in (("甲", 1), ("乙", 2), ("丙", 3)):
+            first = date(2024, month, 1)
+            panel.extend(observations(model, first, [100, 40] + [20]*5 + [10]*7 + [20]*7, "留存大定", "首销",
+                                      launch_start=first, launch_end=first+20*DAY))
+        rolling = [r for r in validate(panel) if r["method"] == "时间滚动"]
+        opening = {r["model"]: r for r in rolling if r["rule"] == FIRST_WEEK}
+        closing = {r["model"]: r for r in rolling if r["rule"] == LAUNCH_END}
+        self.assertEqual((opening["甲"]["start"], opening["甲"]["end"], opening["甲"]["actual"], opening["甲"]["baseline"]),
+                         (date(2024, 1, 3), date(2024, 1, 7), 100, 500))
+        self.assertEqual((closing["甲"]["start"], closing["甲"]["end"], closing["甲"]["actual"], closing["甲"]["baseline"]),
+                         (date(2024, 1, 15), date(2024, 1, 21), 140, 70))
+        self.assertEqual((closing["丙"]["status"], closing["丙"]["factor"], closing["丙"]["prediction"]), ("有效", 2, 140))
+        self.assertEqual((opening["丙"]["status"], opening["丙"]["factor"], opening["丙"]["prediction"]), ("有效", .2, 100))
+        short = [dict(row, launch_end=row["launch_start"]+12*DAY) for row in panel if row["life"] <= 13]
+        self.assertFalse(any(r["rule"] == LAUNCH_END for r in validate(short)))
+        gap = [row for row in panel if not (row["model"] == "乙" and row["life"] == 16)]
+        self.assertNotIn("乙", {r["model"] for r in validate(gap) if r["rule"] == LAUNCH_END})
+
+    def test_presale_first_week_uses_the_small_order_window(self):
+        panel = []
+        for model, month in (("甲", 1), ("乙", 2), ("丙", 3)):
+            start = date(2024, month, 1)
+            panel.extend(observations(model, start, [50, 20, 10, 10, 10, 10, 10, 5, 5, 5], "小订数量", "小订阶段",
+                                      small_start=start, small_end=start+9*DAY))
+        rows = {r["model"]: r for r in validate(panel) if r["rule"] == FIRST_WEEK and r["method"] == "时间滚动"}
+        self.assertEqual((rows["甲"]["stage"], rows["甲"]["actual"], rows["甲"]["baseline"]), ("小订阶段", 50, 250))
+        self.assertEqual((rows["丙"]["status"], rows["丙"]["prediction"]), ("有效", 50))
+        short = [dict(row, small_end=row["small_start"]+5*DAY) for row in panel if row["life"] <= 6]
+        self.assertFalse(any(r["rule"] == FIRST_WEEK for r in validate(short)))
+
+    def test_handoff_samples_only_use_comparable_launch_end_windows(self):
+        panel = []
+        for model, month in (("甲", 1), ("乙", 2), ("丙", 3)):
+            first, end = date(2024, month, 1), date(2024, month, 14)
+            extra = dict(launch_start=first, launch_end=end)
+            panel.extend(observations(model, first, [20]*14, "留存大定", "首销", **extra))
+            panel.extend(observations(model, end+DAY, [10]*7, "留存大定", "平销", **extra))
+        for row in panel:
+            row["source"] = "同一来源｜" + row["model"] + "by天"
+
+        def handoffs(rows):
+            results = analyze(rows, CALENDAR)
+            results["period_comparisons"] = period_comparisons(rows, CALENDAR)
+            results["launch_handoffs"] = build_launch_handoffs(rows)
+            return [r for r in build_rule_validation(rows, CALENDAR, {"source_cutoff": "2025-01-01", "curves": []}, results)
+                    if r["rule"] == HANDOFF and r["method"] == "时间滚动"]
+        rows = {r["model"]: r for r in handoffs(panel)}
+        self.assertEqual((rows["甲"]["stage"], rows["甲"]["start"], rows["甲"]["end"], rows["甲"]["actual"], rows["甲"]["baseline"]),
+                         ("首销", date(2024, 1, 15), date(2024, 1, 21), 70, 140))
+        self.assertEqual((rows["丙"]["status"], rows["丙"]["factor"], rows["丙"]["prediction"]), ("有效", .5, 70))
+        for row in panel:
+            if row["model"] == "乙" and row["stage"] == "平销":
+                row["source"] = "平销来源｜乙by天"
+        self.assertNotIn("乙", {r["model"] for r in handoffs(panel)})
 
 
 if __name__ == "__main__":

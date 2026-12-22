@@ -374,12 +374,13 @@ function makeTrendPoints(series, grain) {
     return {...b,observed:b.dates.size,expected,position};
   });
 }
-function renderLine(container,points,title,color,grain,comparison=null,axisFormat=fmtInt) {
+function renderLine(container,points,title,color,grain,comparison=null,axisFormat=fmtInt,options={}) {
   clear(container);el("div","chart-box-title",title,container);
   if(!points.length){chartEmpty(container,"当前车型、阶段和日期范围内没有观测。");return;}
-  const w=Math.max(320,Math.min(850,container.clientWidth||(innerWidth<850?innerWidth-54:innerWidth-300))),h=250,left=60,right=22,top=12,bottom=43,pw=w-left-right,ph=h-top-bottom;
+  const w=Math.max(320,Math.min(options.maxWidth||850,container.clientWidth||(innerWidth<850?innerWidth-54:innerWidth-300))),h=250,left=60,right=22,top=12,bottom=43,pw=w-left-right,ph=h-top-bottom;
   const svg=sEl("svg",{viewBox:"0 0 "+w+" "+h,class:"chart-svg",role:"img","aria-label":title+"趋势图"});
-  const values=points.map(p=>p.value).concat(comparison||[]),lo=Math.min(0,...values),hi=Math.max(0,...values);
+  const band=Array.isArray(options.band)?options.band:null,reference=num(options.reference);
+  const values=points.map(p=>p.value).concat(comparison||[],band?band.flatMap(b=>[num(b&&b.lo),num(b&&b.hi)]).filter(v=>v!==null):[],reference===null?[]:[reference]),lo=Math.min(0,...values),hi=Math.max(0,...values);
   const span=(hi-lo)||1,pad=span*.08,min=lo<0?lo-pad:0,max=hi+pad;
   const y=v=>top+(max-v)/(max-min)*ph;
   for(let i=0;i<=4;i++){
@@ -398,10 +399,19 @@ function renderLine(container,points,title,color,grain,comparison=null,axisForma
   const continuous=i=>i>0&&slots[i]===slots[i-1]+1&&
     points[i].observed===points[i].expected&&points[i-1].observed===points[i-1].expected;
   const d=points.map((p,i)=>(continuous(i)?"L":"M")+x(i).toFixed(1)+" "+y(p.value).toFixed(1)).join(" ");
-  if(points.length>1&&points.slice(1).every((p,i)=>continuous(i+1))){
+  if(band){
+    // P25-P75 across periods: a dispersion band, not a forecast interval.
+    const spans=points.map((_,i)=>i).filter(i=>band[i]&&num(band[i].lo)!==null&&num(band[i].hi)!==null);
+    if(spans.length>1){
+      const upper=spans.map((i,k)=>(k?"L":"M")+x(i).toFixed(1)+" "+y(band[i].hi).toFixed(1)).join(" ");
+      const lower=spans.slice().reverse().map(i=>"L"+x(i).toFixed(1)+" "+y(band[i].lo).toFixed(1)).join(" ");
+      const area=sEl("path",{d:upper+" "+lower+" Z",class:"chart-band"});area.style.fill=color;svg.appendChild(area);
+    }
+  }else if(points.length>1&&points.slice(1).every((p,i)=>continuous(i+1))){
     const area=sEl("path",{d:d+" L"+x(points.length-1)+" "+y(0)+" L"+x(0)+" "+y(0)+" Z",class:"chart-area"});
     area.style.fill=color;svg.appendChild(area);
   }
+  if(reference!==null)svg.appendChild(sEl("line",{x1:left,y1:y(reference),x2:w-right,y2:y(reference),class:"chart-reference"}));
   const line=sEl("path",{d,class:"chart-series"});line.style.stroke=color;svg.appendChild(line);
   points.forEach((p,i)=>{
     if(points.length>32&&continuous(i)&&i+1<points.length&&continuous(i+1))return;
@@ -414,7 +424,7 @@ function renderLine(container,points,title,color,grain,comparison=null,axisForma
   let lastX=-Infinity;
   points.forEach((p,i)=>{
     const first=i===0,last=i===points.length-1;
-    const gap=String(p.key).startsWith("D")?36:90;
+    const gap=options.labelGap||(String(p.key).startsWith("D")?36:90);
     if(!first&&(!last&&x(i)-lastX<gap||!last&&x(points.length-1)-x(i)<gap))return;
     lastX=x(i);
     const label=String(p.key);
@@ -426,6 +436,7 @@ function renderLine(container,points,title,color,grain,comparison=null,axisForma
     other.style.stroke="#007d70";svg.appendChild(other);
   }
   container.appendChild(svg);
+  if(reference!==null||options.note)el("div","chart-caption chart-reference-note",[reference===null?"":"虚线："+(options.referenceLabel||"基准")+" = "+axisFormat(reference),band?"阴影：批次P25—P75":"",options.note||""].filter(Boolean).join(" · "),container);
   const partial=points.filter(p=>p.observed!==p.expected);
   if(partial.length)el("div","chart-caption","橙色空心点为未满周期 · "+partial.map(p=>p.key+"  "+p.observed+"/"+p.expected+" 天").slice(0,4).join("，")+(partial.length>4?" 等 "+partial.length+" 期":""),container);
 }
@@ -470,31 +481,60 @@ function groupedStats(rowsIn,field,keyFn,periodFn){
     return String(a.key).localeCompare(String(b.key),"zh-CN");
   });
 }
+// A reference turns ratio charts into deviations from 100%, so values that
+// are all near the baseline remain readable and direction is explicit.
 function drawBars(container,items,labelKey,valueKey,formatValue,kind,options={}){
   clear(container);
   const usable=items.filter(x=>num(x[valueKey])!==null);
   if(!usable.length){el("div","chart-empty","没有满足条件的可用样本。",container);return;}
+  const reference=num(options.reference);
   if(kind==="horizontal"){
     const max=Math.max(1,...usable.map(x=>Math.abs(x[valueKey])));
+    const spread=reference===null?0:Math.max(Math.abs(reference)*.02||.02,...usable.map(x=>Math.abs(x[valueKey]-reference)));
     usable.forEach(x=>{
       const row=el("div","bar-row",null,container);el("span","bar-label",x[labelKey],row);
-      const track=el("div","bar-track","",row),fill=el("div","bar-fill","",track);fill.style.width=(Math.max(1,Math.abs(x[valueKey])/max*100))+"%";
-      el("strong","bar-value",formatValue(x[valueKey]),row);
+      const track=el("div","bar-track","",row),fill=el("div","bar-fill","",track);
+      if(reference===null)fill.style.width=(Math.max(1,Math.abs(x[valueKey])/max*100))+"%";
+      else{
+        const delta=x[valueKey]-reference;
+        track.classList.add("is-diverging");el("i","bar-reference","",track);
+        fill.style.width=Math.max(.8,Math.min(50,Math.abs(delta)/spread*50))+"%";
+        fill.style[delta<0?"right":"left"]="50%";
+        if(delta<0)fill.classList.add("is-lower");
+      }
+      const value=el("strong","bar-value",formatValue(x[valueKey]),row);
+      if(x.n)value.title=String(x[labelKey])+" · 样本 "+x.n;
     });
+    if(reference!==null)el("p","bar-axis-note","中线 = "+formatValue(reference)+"，向右高于、向左低于",container);
     return;
   }
-  const w=options.width||760,h=options.height||210,left=options.axes?52:34,right=8,top=12,bottom=42,pw=w-left-right,ph=h-top-bottom,max=Math.max(options.minimum??1,...usable.map(x=>x[valueKey]));
-  const svg=sEl("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":"规律对比柱状图"});
-  for(let i=0;i<=3;i++){const yy=top+ph*i/3;svg.appendChild(sEl("line",{x1:left,y1:yy,x2:w-right,y2:yy,class:"chart-gridline"}));if(options.axes)svg.appendChild(sEl("text",{x:left-8,y:yy+3,"text-anchor":"end",class:"chart-label"},formatValue(max*(1-i/3))));}
-  const step=pw/usable.length,bw=Math.min(36,step*.62);
+  const values=usable.map(x=>x[valueKey]);
+  let min=0,max=Math.max(options.minimum??1,...values);
+  if(reference!==null){
+    const lo=Math.min(reference,...values),hi=Math.max(reference,...values),pad=(hi-lo)*.2||Math.abs(reference)*.05||.05;
+    min=Math.max(0,lo-pad);max=hi+pad;
+  }
+  // Draw at the container's own width so labels keep their CSS size; narrow screens scroll instead of shrinking text.
+  const labels=options.labels??usable.length<=16,axes=options.axes||reference!==null,left=axes?52:34,right=8;
+  const w=options.width||Math.max(320,usable.length*(labels?42:24)+left+right,Math.min(1400,container.clientWidth||760));
+  const h=options.height||(reference===null?210:232),top=reference===null?12:24,bottom=42,pw=w-left-right,ph=h-top-bottom;
+  const y=v=>top+(max-v)/(max-min)*ph;
+  const svg=sEl("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":options.label||"规律对比柱状图"});
+  if(container.clientWidth&&w>container.clientWidth+1){svg.style.width=w+"px";svg.style.maxWidth="none";}
+  for(let i=0;i<=3;i++){const v=max-(max-min)*i/3,yy=y(v);svg.appendChild(sEl("line",{x1:left,y1:yy,x2:w-right,y2:yy,class:"chart-gridline"}));if(axes)svg.appendChild(sEl("text",{x:left-8,y:yy+3,"text-anchor":"end",class:"chart-label"},formatValue(v)));}
+  if(reference!==null)svg.appendChild(sEl("line",{x1:left,y1:y(reference),x2:w-right,y2:y(reference),class:"chart-reference"}));
+  const step=pw/usable.length,bw=Math.min(36,step*.62),base=reference??0;
   usable.forEach((x,i)=>{
-    const bh=Math.max(1,x[valueKey]/max*ph),bx=left+i*step+(step-bw)/2,by=top+ph-bh;
-    const rect=sEl("rect",{x:bx,y:by,width:bw,height:bh,rx:3,class:"chart-bar"});
+    const v=x[valueKey],bx=left+i*step+(step-bw)/2,y0=y(Math.max(min,base)),y1=y(v);
+    const rect=sEl("rect",{x:bx,y:Math.min(y0,y1),width:bw,height:Math.max(1,Math.abs(y1-y0)),rx:3,class:"chart-bar"});
     if(options.weekday&&i<5)rect.style.fill="#acc7fb";
-    const title=sEl("title",{},String(x[labelKey])+": "+formatValue(x[valueKey])+(x.n?" · n="+x.n:""));rect.appendChild(title);svg.appendChild(rect);
+    else if(reference!==null&&v<reference)rect.classList.add("is-lower");
+    rect.appendChild(sEl("title",{},String(x[labelKey])+": "+formatValue(v)+(x.n?" · n="+x.n:"")));svg.appendChild(rect);
+    if(labels)svg.appendChild(sEl("text",{x:bx+bw/2,y:v>=base?y1-6:y1+14,"text-anchor":"middle",class:"chart-label chart-value"},formatValue(v)));
     svg.appendChild(sEl("text",{x:bx+bw/2,y:h-17,"text-anchor":"middle",class:"chart-label"},String(x[labelKey])));
   });
   container.appendChild(svg);
+  if(reference!==null)el("p","bar-axis-note","虚线："+(options.referenceLabel||"基准")+" = "+formatValue(reference)+"，柱子向上为高于、向下为低于",container);
 }
 function card(container,title,subtitle){
   const c=el("section","pattern-card",null,container);el("h3","",title,c);if(subtitle)el("p","",subtitle,c);return c;
@@ -843,6 +883,9 @@ function libraryDefinitions(){
       ...Array.from("一二三四五六日", (d,i)=>["indexes."+i,"周"+d+"原指数","num"])],
       "完整普通周 · 日倍率以工作日日均为基准，原指数以整周日均为 100。"),
     def("monthly","月内明细",raw("monthly"),[...base,["year","年份"],["month","月份"],["ratio","月末7天/其余日期","pct"],["status","状态"]],"完整自然月最后7天日均/其余日期日均；不补日期，前期为0时留空。"),
+    def("monthSegments","月内上中下旬明细",raw("month_segments"),[...base,["year","年份"],["month","月份"],["month_mean","整月日均","num"],["early_index","上旬 / 整月日均","pct"],["middle_index","中旬 / 整月日均","pct"],["late_index","下旬 / 整月日均","pct"],["observed","观测天数"],["expected_days","自然月天数"],["status","状态"]],"上旬1—10日、中旬11—20日、下旬21日至月末；整月完整、非负且总量大于0才计算。未控制月内趋势与活动。"),
+    def("quarterEnd","季末月明细",raw("quarter_end"),[...base,["year","年份"],["quarter","季度"],["month","季末月"],["month_means.0","前一月日均","num"],["month_means.1","季末月日均","num"],["month_means.2","后一月日均","num"],["control_mean","前后月日均均值","num"],["ratio","季末月 / 前后月","pct"],["start","窗口开始"],["end","窗口结束"],["status","状态"]],"季末月与前一月、后一月日均均值比较，双侧对照抵消平稳涨跌；包含季末之后的月份，只解释历史，不作滚动预测系数。"),
+    def("launchHandoffs","首销结束前后明细",raw("launch_handoffs"),[...base,["launch_start","首销开始"],["launch_end","首销结束"],["launch_days","首销天数"],["before_start","首销末周开始"],["before_total","首销末周量","num"],["after7_end","平销首周结束"],["after7_total","平销首周量","num"],["ratio7","首周日均 / 首销末周","pct"],["status7","首周状态"],["after28_end","平销4周结束"],["after28_total","平销4周量","num"],["ratio28","4周日均 / 首销末周","pct"],["status28","4周状态"],["previous_source","首销末周来源"],["current_source","平销首周来源"]],"以首销结束日对齐：首销最后7天对比随后7天和28天。缺日、负值或首销与平销来源不同的批次只保留证据，不计算比例。"),
     def("annual","年度季节性明细",raw("annual"),[...base,["year","年份"],...Array.from({length:12},(_,i)=>["indexes."+i,(i+1)+"月指数","num"]),["status","状态"]],"完整自然年，各月日均/12个月日均的均值×100。指数100为年均水平，真实零月保留。"),
     def("holidays","节假日原始明细",raw("holidays"),[...base,["year","年份"],["holiday","节日"],["before","节前指数","pct"],["during","节中指数","pct"],["after","节后指数","pct"],["control_days","对照日期数"]],"平销完整节前7天、节中和节后7天，同星期双侧对照；包含节后数据，仅解释历史。"),
     def("lifecycle","首周生命周期",raw("lifecycle"),[...base,["d1_ratio","首日相对D3—D7","pct"],["first2_share","前两天占首周","pct"]],"D1—D7完整，按原始指标、阶段、批次和来源分别分析。"),
@@ -895,7 +938,7 @@ function libraryRows(){
     if(table.key==="models")return safeArray(r.metrics).includes(state.metric)&&safeArray(r.stages).includes(state.stage);
     const auxiliary=["sourceEarly","sourceCurves","sourceHourly"].includes(table.key);
     if(!auxiliary&&r.metric&&r.metric!==state.metric)return false;
-    if((["launchPeriods","launchPacing"].includes(table.key)||r.stage)&&!stageMatches(r,table.key==="launchPeriods"?"launch_periods":table.key==="launchPacing"?"launch_pacing":undefined))return false;
+    if(table.key!=="launchHandoffs"&&(["launchPeriods","launchPacing"].includes(table.key)||r.stage)&&!stageMatches(r,table.key==="launchPeriods"?"launch_periods":table.key==="launchPacing"?"launch_pacing":undefined))return false;
     if(auxiliary&&state.libraryMetric!=="__ALL__"&&(table.key==="sourceCurves"?r.curve:r.metric)!==state.libraryMetric)return false;
     if(auxiliary&&!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly(r.date||r.anchor_date)))return true;
     return recordInWindow(r);

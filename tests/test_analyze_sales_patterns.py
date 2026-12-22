@@ -858,4 +858,52 @@ class MonthProgressTests(unittest.TestCase):
                 self.assertEqual({r['status'] for r in rows},{status})
 
 
+class MonthSegmentAndQuarterTests(unittest.TestCase):
+    def test_segments_compare_with_the_same_month_mean_and_keep_metrics_apart(self):
+        panel=records(date(2024,2,1),date(2024,2,29),lambda d:10 if d.day<=20 else 20)
+        lock=[dict(r,metric='交车锁单',value=30) for r in panel]
+        rows={r['metric']:r for r in m.month_segment_analysis(panel+lock)}
+        deposit,locked=rows['大定'],rows['交车锁单']
+        self.assertEqual((deposit['status'],deposit['expected_days']),('有效',29))
+        self.assertAlmostEqual(deposit['month_mean'],380/29)
+        self.assertAlmostEqual(deposit['early_index'],10/(380/29))
+        self.assertAlmostEqual(deposit['middle_index'],10/(380/29))
+        self.assertAlmostEqual(deposit['late_index'],20/(380/29))
+        self.assertEqual([locked[k+'_index'] for k in ('early','middle','late')],[1,1,1])
+
+    def test_incomplete_negative_zero_and_duplicate_months_have_no_segment_index(self):
+        base=records(date(2025,1,1),date(2025,1,31))
+        cases=[(base[:-1],'月份不完整'),([dict(r,value=-1 if r['date'].day==3 else 100) for r in base],'月份含负值'),
+               ([dict(r,value=0) for r in base],'整月为零'),(base+[base[0]],'同日期重复，需核对')]
+        for panel,status in cases:
+            with self.subTest(status=status):
+                row,=m.month_segment_analysis(panel)
+                self.assertEqual(row['status'],status)
+                self.assertTrue(all(row[k] is None for k in ('month_mean','early_index','middle_index','late_index')))
+
+    def test_quarter_end_uses_both_neighbouring_months_so_a_steady_trend_cancels(self):
+        decline=records(date(2024,2,1),date(2024,4,30),lambda d:{2:30,3:20,4:10}[d.month])
+        row=next(r for r in m.quarter_end_analysis(decline) if r['month']==3)
+        self.assertEqual((row['status'],row['quarter']),('有效',1))
+        self.assertEqual((row['start'],row['last_start'],row['last_end'],row['end']),
+                         (date(2024,2,1),date(2024,3,1),date(2024,3,31),date(2024,4,30)))
+        self.assertAlmostEqual(row['ratio'],1)
+        push=records(date(2024,2,1),date(2024,4,30),lambda d:40 if d.month==3 else 20)
+        self.assertAlmostEqual(next(r for r in m.quarter_end_analysis(push) if r['month']==3)['ratio'],2)
+
+    def test_december_uses_next_january_and_gaps_zero_or_negative_neighbours_are_explicit(self):
+        panel=records(date(2024,11,1),date(2025,1,31),lambda d:10)
+        row,=m.quarter_end_analysis(panel)
+        self.assertEqual((row['year'],row['quarter'],row['month'],row['end']),(2024,4,12,date(2025,1,31)))
+        self.assertAlmostEqual(row['ratio'],1)
+        cases=[([r for r in panel if r['date']!=date(2025,1,15)],'季末月或前后月不完整'),
+               ([dict(r,value=0) if r['date'].year==2025 else r for r in panel],'前后月为零'),
+               ([dict(r,value=-1) if r['date']==date(2024,12,3) else r for r in panel],'含负值'),
+               (panel+[panel[40]],'同日期重复，需核对')]
+        for rows,status in cases:
+            with self.subTest(status=status):
+                row,=m.quarter_end_analysis(rows)
+                self.assertEqual((row['status'],row['ratio'],row['control_mean']),(status,None,None))
+
+
 if __name__=='__main__': unittest.main()

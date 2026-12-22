@@ -31,4 +31,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/test_research_workspace.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/test_pattern_findings.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/test_visual_baselines.cjs --functional

@@ -213,6 +213,48 @@ class LaunchPatternTests(unittest.TestCase):
         self.assertIn("未做跨批次留出验证", all_models["conclusion"])
 
 
+class LaunchHandoffTests(unittest.TestCase):
+    def test_handoff_aligns_on_launch_end_and_uses_daily_means(self):
+        rows = post_launch_rows(launch_start=date(2025, 8, 1), launch_end=date(2025, 8, 14),
+                                days=14 + 28, value=10)
+        for row in rows:
+            if row["date"] > date(2025, 8, 14):
+                row["value"] = 5
+        handoff, = launch.build_launch_handoffs(rows)
+        self.assertEqual((handoff["before_start"], handoff["before_end"], handoff["after_start"],
+                          handoff["after7_end"], handoff["after28_end"]),
+                         (date(2025, 8, 8), date(2025, 8, 14), date(2025, 8, 15),
+                          date(2025, 8, 21), date(2025, 9, 11)))
+        self.assertEqual((handoff["before_total"], handoff["after7_total"], handoff["after28_total"]),
+                         (70, 35, 140))
+        self.assertEqual((handoff["status7"], handoff["status28"], handoff["launch_days"]), ("有效", "有效", 14))
+        self.assertAlmostEqual(handoff["ratio7"], .5)
+        self.assertAlmostEqual(handoff["ratio28"], .5)
+        self.assertEqual((handoff["stage"], handoff["start"], handoff["end"]),
+                         ("首销→平销", date(2025, 8, 8), date(2025, 8, 21)))
+
+    def test_handoff_source_switch_gaps_short_launch_and_ongoing_launch_never_produce_ratio(self):
+        def handoff(rows):
+            return launch.build_launch_handoffs(rows)
+        base = dict(launch_start=date(2025, 8, 1), launch_end=date(2025, 8, 14), days=14 + 28)
+        switched = post_launch_rows(**base)
+        for row in switched:
+            if row["date"] > date(2025, 8, 14):
+                row["source"] = "平销来源"
+        gap = post_launch_rows(**base, missing_days=(16,))
+        short = post_launch_rows(launch_start=date(2025, 8, 1), launch_end=date(2025, 8, 4), days=20)
+        partial = post_launch_rows(**dict(base, days=14 + 10))
+        for rows, statuses in [(switched, ("来源切换不可比", "来源切换不可比")),
+                               (gap, ("首销后7天缺失或不完整", "首销后28天缺失或不完整")),
+                               (short, ("首销不足7天", "首销不足7天")),
+                               (partial, ("有效", "首销后28天缺失或不完整"))]:
+            with self.subTest(statuses=statuses):
+                row, = handoff(rows)
+                self.assertEqual((row["status7"], row["status28"]), statuses)
+                self.assertEqual(row["ratio7"] is None, statuses[0] != "有效")
+                self.assertIsNone(row["ratio28"])
+        self.assertEqual(handoff(post_launch_rows(**dict(base, days=14))), [])
+
 
 class TrajectoryTests(unittest.TestCase):
     def test_half_requires_consecutive_confirmation(self):

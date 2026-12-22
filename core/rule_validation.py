@@ -12,6 +12,9 @@ WEEK = "周末日均是工作日的多少？"
 MONTH_END = "月末7天日均是前段的多少？"
 MONTH = "本月日均是上月的多少？"
 LAUNCH = "首销第2周是首周的多少？"
+FIRST_WEEK = "第3至7天日均是首日的多少？"
+LAUNCH_END = "首销末周是前一周的多少？"
+HANDOFF = "首销结束后首周是末周的多少？"
 PRESALE = "小订首日完成了全期的多少？"
 CONVERSION = "首销D7累计小订转化率"
 CANCELLATION = "首销D7累计退订率"
@@ -94,6 +97,22 @@ def _activity_samples(series, bounds, small_totals, cutoff):
         first, finish = next(iter(bounds[key]))
         if not first or not finish or finish < first:
             continue
+        opening = first + 6*DAY
+        if opening <= finish and opening < cutoff and (
+                (stage == "首销" and metric in {"交车锁单", "留存大定"}) or
+                (stage == "小订阶段" and metric == "小订数量")):
+            head = days.get(first)
+            rest = _total(days, first+2*DAY, 5)
+            if _valid(head) and head > 0 and rest is not None:
+                yield _sample(key, FIRST_WEEK, first+2*DAY, opening, rest, head*5,
+                              "首日量 × 5 天 × 历史第3至7天/首日倍率")
+        if (stage == "首销" and metric in {"交车锁单", "留存大定"} and finish < cutoff
+                and (finish-first).days >= 13):
+            closing = _total(days, finish-6*DAY, 7)
+            previous = _total(days, finish-13*DAY, 7)
+            if previous and closing is not None:
+                yield _sample(key, LAUNCH_END, finish-6*DAY, finish, closing, previous,
+                              "首销倒数第2周总量 × 历史末周倍率")
         if stage == "首销" and metric in {"交车锁单", "留存大定"}:
             end = first + 13*DAY
             if end > finish or end >= cutoff:
@@ -111,6 +130,19 @@ def _activity_samples(series, bounds, small_totals, cutoff):
                     # The held-out total and duration are evaluation facts only.
                     yield _sample(key, PRESALE, first, finish, days[first]/total, None,
                                   "历史等速首日份额中位数 → 历史首日实际份额中位数", denominator=total)
+
+
+def _handoff_samples(results):
+    # Ratios come from launch_patterns, which already requires complete,
+    # non-negative windows from one source on both sides of the launch end.
+    for row in results.get("launch_handoffs", ()):
+        start, end = _date(row.get("after_start")), _date(row.get("after7_end"))
+        if row.get("status7") != "有效" or row.get("metric") not in FOCUS or not start or not end:
+            continue
+        key = (row["model"], row["metric"], "首销", row["cycle"], row["source"])
+        if _valid(row.get("after7_total")) and _valid(row.get("before_total")) and row["before_total"] > 0:
+            yield _sample(key, HANDOFF, start, end, row["after7_total"], row["before_total"],
+                          "首销末周总量 × 历史首销后首周倍率")
 
 
 def _paired_rates(anchor, days, small_total):
@@ -260,6 +292,7 @@ def build_rule_validation(panel, calendar, source_insights, results):
     small_totals = defaultdict(list)
     samples = list(_calendar_samples(series, results))
     samples.extend(_activity_samples(series, bounds, small_totals, cutoff))
+    samples.extend(_handoff_samples(results))
     samples.extend(_rate_samples(curves, small_totals, launches, cutoff))
     groups = defaultdict(list)
     for sample in samples:
