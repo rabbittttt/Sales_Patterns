@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.launch_patterns import build_launch_handoffs
 from core.rule_validation import (
-    CANCELLATION, CONVERSION, FIRST_WEEK, HANDOFF, LAUNCH, LAUNCH_END, MONTH, MONTH_END, PRESALE, WEEK,
+    CANCELLATION, CONVERSION, FIRST_WEEK, HANDOFF, HANDOFF_CROSS, LAUNCH, LAUNCH_END, MONTH, MONTH_END, PRESALE, WEEK,
     build_rule_validation,
 )
 from static.analyze_sales_patterns import analyze, period_comparisons
@@ -167,15 +167,17 @@ class RuleValidationTests(TestCase):
             results["period_comparisons"] = period_comparisons(rows, CALENDAR)
             results["launch_handoffs"] = build_launch_handoffs(rows)
             return [r for r in build_rule_validation(rows, CALENDAR, {"source_cutoff": "2025-01-01", "curves": []}, results)
-                    if r["rule"] == HANDOFF and r["method"] == "时间滚动"]
+                    if r["rule"] in (HANDOFF, HANDOFF_CROSS) and r["method"] == "时间滚动"]
         rows = {r["model"]: r for r in handoffs(panel)}
+        self.assertEqual({r["rule"] for r in rows.values()}, {HANDOFF})
         self.assertEqual((rows["甲"]["stage"], rows["甲"]["start"], rows["甲"]["end"], rows["甲"]["actual"], rows["甲"]["baseline"]),
                          ("首销", date(2024, 1, 15), date(2024, 1, 21), 70, 140))
         self.assertEqual((rows["丙"]["status"], rows["丙"]["factor"], rows["丙"]["prediction"]), ("有效", .5, 70))
         for row in panel:
             if row["model"] == "乙" and row["stage"] == "平销":
                 row["source"] = "平销来源｜乙by天"
-        self.assertNotIn("乙", {r["model"] for r in handoffs(panel)})
+        rules = {r["model"]: r["rule"] for r in handoffs(panel)}
+        self.assertEqual(rules, {"甲": HANDOFF, "乙": HANDOFF_CROSS, "丙": HANDOFF})
 
 
 if __name__ == "__main__":

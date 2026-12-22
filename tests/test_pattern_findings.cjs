@@ -35,8 +35,9 @@ const quarterEnd = models.map((m, i) => ({...base(m), year: 2025, quarter: 1, mo
   last_start: "2025-03-01", last_end: "2025-03-31", month_means: [20, m.march, 20], control_mean: 20, ratio: m.march / 20, status: "有效"}));
 const handoffs = models.map((m, i) => ({model: m.model, metric, stage: "首销→平销", cycle: "2025-01-01", launch_start: "2025-01-01",
   launch_end: "2025-01-21", start: "2025-01-15", end: "2025-01-28", before_start: "2025-01-15", after_start: "2025-01-22", after7_end: "2025-01-28", after28_end: "2025-02-18",
-  before_total: m.closing * 7, after7_total: 140, after28_total: 560, ratio7: i ? 140 / 210 : null, ratio28: i ? 560 / 840 : null,
-  status7: i ? "有效" : "来源切换不可比", status28: i ? "有效" : "来源切换不可比", source: "首销来源",
+  before_total: m.closing * 7, after7_total: 140, after28_total: 560, ratio7: 140 / (m.closing * 7), ratio28: 560 / (m.closing * 28),
+  status7: "有效", status28: "有效", source_relation7: i ? "同来源" : "跨来源", source_relation28: i ? "同来源" : "跨来源",
+  source_relation: i ? "同来源" : "跨来源", source: "首销来源",
   previous_source: "首销来源｜" + m.model + "by天", current_source: (i ? "首销来源｜" : "平销来源｜") + m.model + "by天"}));
 const closing = models.flatMap(m => ["时间滚动", "整车留出"].map(method => ({rule: "首销末周是前一周的多少？", method, model: m.model, metric,
   stage: "首销", cycle: "2025-01-01", source: "首销来源", start: "2025-01-15", end: "2025-01-21", period: "2025-01-15", unit: "台",
@@ -105,8 +106,9 @@ const cardByTitle = (page, title) => page.locator("#patternPanels .pattern-card"
     const close = cardByTitle(page, "首销收官：最后两周与结束之后");
     const closeText = await close.innerText();
     assert.match(closeText, /末周日均约为倒数第2周的 175%/);
-    assert.match(closeText, /可比 1 \/ 2 批，首周日均约为首销末周的 66\.7%。来源切换不可比 1 批/);
-    assert.deepEqual((await rows(close.locator("table"))).map(r => [r[0], r[2]]), [["夹具车型A", "来源切换不可比"], ["夹具车型B", "有效"]]);
+    assert.match(closeText, /共 2 批）：同来源 1 批，首周日均约为首销末周的 66\.7%；跨来源 1 批，首周日均约为首销末周的 100%。/);
+    assert.match(closeText, /不与同来源合并/);
+    assert.deepEqual((await rows(close.locator("table"))).map(r => [r[0], r[2]]), [["夹具车型A", "有效 · 跨来源"], ["夹具车型B", "有效 · 同来源"]]);
     assert.equal(await page.locator("#patternPanels .pattern-card").last().locator("h3").textContent(), "逐车型相邻期间证据");
 
     await page.locator("#nav-evidence").click();
@@ -114,7 +116,7 @@ const cardByTitle = (page, title) => page.locator("#patternPanels .pattern-card"
     const tables = await page.locator("#libraryTable option").evaluateAll(options => options.map(o => o.value));
     for (const key of ["monthSegments", "quarterEnd", "launchHandoffs"]) assert.ok(tables.includes(key), key + " evidence table");
     await page.locator("#libraryTable").selectOption("launchHandoffs");
-    assert.match(await page.locator("#evidenceTableWrap").innerText(), /来源切换不可比/);
+    assert.match(await page.locator("#evidenceTableWrap").innerText(), /跨来源/);
 
     await page.setViewportSize({width: 390, height: 844});
     await openPattern(page, "calendar", "months");

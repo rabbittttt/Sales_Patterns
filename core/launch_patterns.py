@@ -415,11 +415,15 @@ def _handoff_status(before: Mapping[str, Any], after: Mapping[str, Any],
         return f"首销后{horizon}天缺失或不完整"
     if after["negative"]:
         return f"首销后{horizon}天含负值"
-    if len(before["sources"]) != 1 or before["sources"] != after["sources"]:
-        return "来源切换不可比"
     if before["total"] <= 0:
         return "首销末周为零"
     return "有效"
+
+
+def _source_relation(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
+    # The workbook may take launch days and flat-sale days from different files.
+    # Such ratios are allowed but always labelled and kept apart from same-source ones.
+    return "同来源" if len(before["sources"]) == 1 and before["sources"] == after["sources"] else "跨来源"
 
 
 def _handoff(rows: list[dict[str, Any]], anchor: date, launch_end: date | None) -> dict[str, Any] | None:
@@ -448,11 +452,11 @@ def _handoff(rows: list[dict[str, Any]], anchor: date, launch_end: date | None) 
             f"after{horizon}_end": after["end"], f"after{horizon}_total": after["total"],
             f"after{horizon}_observed": after["observed"], f"after{horizon}_mean": after["mean"],
             f"ratio{horizon}": after["mean"] / before["mean"] if status == "有效" else None,
-            f"status{horizon}": status,
+            f"status{horizon}": status, f"source_relation{horizon}": _source_relation(before, after),
         })
         if horizon == HANDOFF_HORIZONS[0]:
             record["current_source"] = "；".join(after["sources"])
-    record.update(end=record["after7_end"], status=record["status7"])
+    record.update(end=record["after7_end"], status=record["status7"], source_relation=record["source_relation7"])
     return record
 
 
@@ -460,8 +464,9 @@ def build_launch_handoffs(panel: Iterable[Mapping[str, Any]] | None) -> list[dic
     """Compare each batch's first flat-sale days with its final launch week.
 
     Windows are anchored on the launch end date, so batches with different
-    launch lengths stay comparable.  Gaps, negatives and source switches keep
-    their evidence row but never produce a ratio.
+    launch lengths stay comparable.  Gaps and negatives keep their evidence
+    row but never produce a ratio; a source switch is computed and labelled
+    ``跨来源`` so it is never pooled with same-source batches.
     """
     handoffs = []
     for key, rows in _normalise_panel(panel).items():

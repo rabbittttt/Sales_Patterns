@@ -230,22 +230,33 @@ class LaunchHandoffTests(unittest.TestCase):
         self.assertEqual((handoff["status7"], handoff["status28"], handoff["launch_days"]), ("有效", "有效", 14))
         self.assertAlmostEqual(handoff["ratio7"], .5)
         self.assertAlmostEqual(handoff["ratio28"], .5)
-        self.assertEqual((handoff["stage"], handoff["start"], handoff["end"]),
-                         ("首销→平销", date(2025, 8, 8), date(2025, 8, 21)))
+        self.assertEqual((handoff["stage"], handoff["start"], handoff["end"], handoff["source_relation"]),
+                         ("首销→平销", date(2025, 8, 8), date(2025, 8, 21), "同来源"))
 
-    def test_handoff_source_switch_gaps_short_launch_and_ongoing_launch_never_produce_ratio(self):
+    def test_cross_source_handoff_is_computed_but_labelled(self):
+        rows = post_launch_rows(launch_start=date(2025, 8, 1), launch_end=date(2025, 8, 14), days=14 + 28, value=10)
+        for row in rows:
+            if row["date"] > date(2025, 8, 14):
+                row.update(source="平销来源", value=5)
+        handoff, = launch.build_launch_handoffs(rows)
+        self.assertEqual((handoff["status7"], handoff["source_relation7"], handoff["source_relation28"]),
+                         ("有效", "跨来源", "跨来源"))
+        self.assertEqual((handoff["previous_source"], handoff["current_source"]), ("首销日表", "平销来源"))
+        self.assertAlmostEqual(handoff["ratio7"], .5)
+        for row in rows:
+            if date(2025, 8, 15) <= row["date"] <= date(2025, 8, 21):
+                row["source"] = "首销日表"
+        handoff, = launch.build_launch_handoffs(rows)
+        self.assertEqual((handoff["source_relation7"], handoff["source_relation28"]), ("同来源", "跨来源"))
+
+    def test_handoff_gaps_short_launch_and_ongoing_launch_never_produce_ratio(self):
         def handoff(rows):
             return launch.build_launch_handoffs(rows)
         base = dict(launch_start=date(2025, 8, 1), launch_end=date(2025, 8, 14), days=14 + 28)
-        switched = post_launch_rows(**base)
-        for row in switched:
-            if row["date"] > date(2025, 8, 14):
-                row["source"] = "平销来源"
         gap = post_launch_rows(**base, missing_days=(16,))
         short = post_launch_rows(launch_start=date(2025, 8, 1), launch_end=date(2025, 8, 4), days=20)
         partial = post_launch_rows(**dict(base, days=14 + 10))
-        for rows, statuses in [(switched, ("来源切换不可比", "来源切换不可比")),
-                               (gap, ("首销后7天缺失或不完整", "首销后28天缺失或不完整")),
+        for rows, statuses in [(gap, ("首销后7天缺失或不完整", "首销后28天缺失或不完整")),
                                (short, ("首销不足7天", "首销不足7天")),
                                (partial, ("有效", "首销后28天缺失或不完整"))]:
             with self.subTest(statuses=statuses):

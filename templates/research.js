@@ -40,7 +40,7 @@ function lagRows(){
 // Each topic opens with its conclusions: the reading, how consistent it is,
 // whether it was validated and how it is used in a forecast.
 const topicCandidateIds={months:["monthEnd","quarterEnd","month"],week:["week"],holiday:["holiday"],
-  cycles:["month","adjacentWeek","day","year"],launch:["launch","firstWeek","launchEnd","handoff"]};
+  cycles:["month","adjacentWeek","day","year"],launch:["launch","firstWeek","launchEnd","handoff","handoffCross"]};
 function topicScopeText(){
   const scope=state.model!=="__ALL__"?state.model:state.category!=="__ALL__"?state.category:"全部车型";
   return [metricName(state.metric),state.stage==="小订阶段"?"小订期":state.stage,scope,state.start+" 至 "+state.end].join(" · ");
@@ -157,7 +157,7 @@ function renderFirstWeek(container,metric,stage){
 }
 function renderLaunchClose(container,metric){
   const batches=launchCloseBatches(metric),handoffs=launchHandoffRows(metric);
-  const c=card(container,"首销收官：最后两周与结束之后","按各批次自己的首销结束日对齐。最后14天每天 ÷ 倒数第2周日均；首销结束后的首周与首销末周比较，首销与平销来源不同时不计算。");
+  const c=card(container,"首销收官：最后两周与结束之后","按各批次自己的首销结束日对齐。最后14天每天 ÷ 倒数第2周日均；首销结束后的首周与首销末周比较，同来源与跨来源批次分开汇总。");
   if(batches.length){
     const stats=curveSummary(batches,[...Array(14).keys()].reverse(),(b,k)=>b.days.get(k)/b.previous);
     curveChart(c,stats.map(r=>({label:r.key?"T-"+r.key:"末日",value:r.typical,p25:r.p25,p75:r.p75,position:13-r.key,models:r.models})),{title:"首销最后14天 · 倒数第2周日均 = 100%",reference:1,referenceLabel:"倒数第2周",labelGap:44});
@@ -165,13 +165,20 @@ function renderLaunchClose(container,metric){
     const lastThree=summary(batches.map(b=>({model:b.model,start:String(b.cycle),value:(b.days.get(0)+b.days.get(1)+b.days.get(2))/3/b.previous})),"value");
     el("p","card-subtitle","末周日均约为倒数第2周的 "+fmtPct(closing.typical)+"，最后3天约为 "+fmtPct(lastThree.typical)+"（"+closing.models+" 车型 · "+closing.samples+" 批）。",c);
   }else emptyBox(el("div","",null,c),"当前范围没有完整的首销最后两周","需要同一来源下首销最后14天连续、非负，且倒数第2周日均为正。");
-  const counts=new Map();for(const r of handoffs)counts.set(r.status7,(counts.get(r.status7)||0)+1);
+  // Same-source and cross-source batches are summarised separately, never pooled.
+  const relation=r=>r.source_relation7||r.source_relation||"同来源";
+  const counts=new Map();for(const r of handoffs)if(r.status7!=="有效")counts.set(r.status7,(counts.get(r.status7)||0)+1);
   const valid=handoffs.filter(r=>r.status7==="有效"&&num(r.ratio7)!==null);
-  const handoffStats=summary(valid.map(r=>({model:r.model,start:dateOnly(r.after_start),value:r.ratio7})),"value");
-  el("p","note-line",handoffs.length?"首销结束后首周：可比 "+valid.length+" / "+handoffs.length+" 批"+(valid.length?"，首周日均约为首销末周的 "+fmtPct(handoffStats.typical):"")+"。"+[...counts].filter(([status])=>status!=="有效").map(([status,n])=>status+" "+n+" 批").join("；"):"当前范围没有首销结束前后的完整窗口。",c);
+  const part=name=>{
+    const list=valid.filter(r=>relation(r)===name);
+    return list.length?name+" "+list.length+" 批，首周日均约为首销末周的 "+fmtPct(summary(list.map(r=>({model:r.model,start:dateOnly(r.after_start),value:r.ratio7})),"value").typical):"";
+  };
+  const parts=[part("同来源"),part("跨来源"),...[...counts].map(([status,n])=>status+" "+n+" 批")].filter(Boolean);
+  el("p","note-line",handoffs.length?"首销结束后首周（共 "+handoffs.length+" 批）："+parts.join("；")+"。":"当前范围没有首销结束前后的完整窗口。",c);
+  if(valid.some(r=>relation(r)==="跨来源"))el("p","card-subtitle","跨来源批次的首销末周与平销首周取自不同源表，口径可能不同，只单独参考，不与同来源合并。",c);
   const sourceName=value=>String(value||"—").split("｜")[0].replace(/\.xlsx$/i,"");
   if(handoffs.length)studyTable(c,["车型","首销结束","状态","首周 / 末周","4周 / 末周","首销末周量","平销首周量","来源：首销末周 → 平销首周"],
-    handoffs.map(r=>[r.model,dateOnly(r.launch_end),r.status7,fmtPct(r.ratio7),fmtPct(r.ratio28),fmtNum(r.before_total),fmtNum(r.after7_total),sourceName(r.previous_source)+" → "+sourceName(r.current_source)]));
+    handoffs.map(r=>[r.model,dateOnly(r.launch_end),r.status7==="有效"?"有效 · "+relation(r):r.status7,fmtPct(r.ratio7),fmtPct(r.ratio28),fmtNum(r.before_total),fmtNum(r.after7_total),sourceName(r.previous_source)+" → "+sourceName(r.current_source)]));
 }
 function renderLagResearch(container){
   $("patternIntro").textContent="留存大定与锁单按同车型、阶段和批次配对，比较0—3天滞后。相关性只提供时序线索，不能解释为逐单转化率或锁单预测倍率。";

@@ -8,7 +8,8 @@ const topics = {
   launch:["首销第2周是首周的多少？","launch","首销次周 / 首周","缺连续 14 天或首周量非正"],
   firstWeek:["第3至7天日均是首日的多少？","launch","第3–7天 / 首日","缺阶段首周连续7天或首日量非正"],
   launchEnd:["首销末周是前一周的多少？","launch","首销末周 / 前一周","首销不足14天或最后两周不完整"],
-  handoff:["首销结束后首周是末周的多少？","launch","首销后首周 / 首销末周","缺首销末周或平销首周完整日，或首销与平销来源不同"],
+  handoff:["首销结束后首周是末周的多少？","launch","首销后首周 / 首销末周","同来源批次缺首销末周或平销首周完整日"],
+  handoffCross:["首销结束后首周是末周的多少？（跨来源）","launch","跨来源：首销后首周 / 首销末周","跨来源批次缺首销末周或平销首周完整日"],
   presale:["小订首日完成了全期的多少？","structure","小订首日占全期","缺完整小订期或有效总量"],
   conversion:["首销D7累计小订转化率","structure","小转大 · D7 累计率","缺同批小订分母或连续累计曲线"],
   cancellation:["首销D7累计退订率","structure","退订 · D7 累计率","缺同批分母或退订累计口径不明"],
@@ -21,11 +22,11 @@ const supplementaryTopics=new Set(["conversion","cancellation"]);
 const comparisonTopics=new Set(["day","adjacentWeek","year"]);
 // Two-sided controls include later observations: they explain history but are never rolled forward.
 const explanatoryTopics=new Set(["quarterEnd","holiday"]);
-const launchWeekTopics=new Set(["launch","launchEnd","handoff"]);
+const launchWeekTopics=new Set(["launch","launchEnd","handoff","handoffCross"]);
 // Each group answers one forecasting question; rows keep a fixed order so scopes stay comparable.
 const candidateGroups=[
   {label:"日历节奏",note:"把周、月、季和节假日的总量拆到具体日期，或校正日历效应",ids:["week","monthEnd","quarterEnd","holiday"]},
-  {label:"上市与阶段",note:"按上市后天数和阶段边界外推首日、首周与首销收官",ids:["launch","firstWeek","launchEnd","handoff","presale"]},
+  {label:"上市与阶段",note:"按上市后天数和阶段边界外推首日、首周与首销收官",ids:["launch","firstWeek","launchEnd","handoff","handoffCross","presale"]},
   {label:"相邻周期惯性",note:"上一期水平直接外推下一期，常作简单基准",ids:["month","day","adjacentWeek","year"]},
   {label:"独立比例专题 · 同批小订为分母",note:"",ids:["conversion","cancellation"]}
 ];
@@ -39,6 +40,7 @@ const topicUse={
   firstWeek:"首日外推：第3–7天日均 ≈ 首日量 × 典型值",
   launchEnd:"收官外推：首销末周总量 ≈ 前一周总量 × 典型值",
   handoff:"阶段衔接：平销首周总量 ≈ 首销末周总量 × 典型值",
+  handoffCross:"首销与平销取自不同源表，口径可能不同；单独参考，不与同来源合并",
   presale:"小订进度：首日约完成全期的典型份额",
   conversion:"同批小订分母的转化进度参考",
   cancellation:"同批小订分母的退订进度参考",
@@ -46,7 +48,7 @@ const topicUse={
   adjacentWeek:"相邻周惯性，作简单基准对照",
   year:"相邻年惯性，作简单基准对照"
 };
-const periodUnits={week:"周",monthEnd:"月",quarterEnd:"个季末",holiday:"次节日",month:"月",launch:"批",firstWeek:"批",launchEnd:"批",handoff:"批",day:"日",adjacentWeek:"周",year:"年"};
+const periodUnits={week:"周",monthEnd:"月",quarterEnd:"个季末",holiday:"次节日",month:"月",launch:"批",firstWeek:"批",launchEnd:"批",handoff:"批",handoffCross:"批",day:"日",adjacentWeek:"周",year:"年"};
 function quarterEndRows(metric){
   return resultBase("quarter_end",metric).filter(r=>r.status==="有效"&&num(r.ratio)!==null&&
     dateOnly(r.start)>=state.start&&dateOnly(r.end)<=state.end);
@@ -127,7 +129,8 @@ function validationCandidates(){
   ids.push("month");
   if(state.metric==="小订数量")ids.push("firstWeek","presale");
   if(state.stage==="首销"||state.stage==="首销及平销"){
-    ids.unshift("launch","firstWeek","launchEnd","handoff");
+    const crossSource=(result.launch_handoffs||[]).some(r=>r.metric===state.metric&&r.source_relation==="跨来源");
+    ids.unshift("launch","firstWeek","launchEnd","handoff",...(crossSource?["handoffCross"]:[]));
     if(state.metric==="留存大定"&&state.stage==="首销")ids.push("conversion","cancellation");
   }
   ids.push(...comparisonTopics);

@@ -15,6 +15,7 @@ LAUNCH = "首销第2周是首周的多少？"
 FIRST_WEEK = "第3至7天日均是首日的多少？"
 LAUNCH_END = "首销末周是前一周的多少？"
 HANDOFF = "首销结束后首周是末周的多少？"
+HANDOFF_CROSS = "首销结束后首周是末周的多少？（跨来源）"
 PRESALE = "小订首日完成了全期的多少？"
 CONVERSION = "首销D7累计小订转化率"
 CANCELLATION = "首销D7累计退订率"
@@ -134,15 +135,16 @@ def _activity_samples(series, bounds, small_totals, cutoff):
 
 def _handoff_samples(results):
     # Ratios come from launch_patterns, which already requires complete,
-    # non-negative windows from one source on both sides of the launch end.
+    # non-negative windows. Cross-source batches are scored as their own rule.
     for row in results.get("launch_handoffs", ()):
         start, end = _date(row.get("after_start")), _date(row.get("after7_end"))
         if row.get("status7") != "有效" or row.get("metric") not in FOCUS or not start or not end:
             continue
         key = (row["model"], row["metric"], "首销", row["cycle"], row["source"])
         if _valid(row.get("after7_total")) and _valid(row.get("before_total")) and row["before_total"] > 0:
-            yield _sample(key, HANDOFF, start, end, row["after7_total"], row["before_total"],
-                          "首销末周总量 × 历史首销后首周倍率")
+            cross = row.get("source_relation7", row.get("source_relation")) == "跨来源"
+            yield _sample(key, HANDOFF_CROSS if cross else HANDOFF, start, end, row["after7_total"], row["before_total"],
+                          "首销末周总量 × 历史首销后首周倍率" + ("（首销与平销来源不同）" if cross else ""))
 
 
 def _paired_rates(anchor, days, small_total):
