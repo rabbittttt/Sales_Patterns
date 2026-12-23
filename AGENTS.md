@@ -7,16 +7,12 @@
 - 目录按 `static/`（单次生成）、`dynamic/`（监测服务）、`core/`（共用分析和配置）、`templates/`（共用页面）组织，不新增无必要的架构层。
 - 工作区可能有用户修改，保留与当前任务无关的变更。
 - 本仓库公开。只提交源码、配置、文档与合成数据测试，严禁提交原始工作簿、生成网页、业务数据、缓存、虚拟环境或凭据。
-- 修改完成且相关验证通过后，自动提交本次相关改动并推送 `github/main`，无需再次询问。推送失败时保留本地提交并报告。不强推、不改写历史。
-- Git 网络操作使用当前环境配置的代理，不清空代理或回退直连。
+- 相关验证通过后，自动提交本次任务涉及的代码、配置、测试和文档，推送至当前分支的 GitHub 上游（当前为 `github/main`），无需再次询问。不强推、不改写历史。推送后用 `git ls-remote` 核对实际 GitHub 上游分支包含本次提交。同步受阻时保留本地提交，报告仓库、提交号和原因。
+- Git 网络操作沿用目标远端当前生效的代理，先核对配置来源，不写死地址、不清空代理或绕过代理直连。
 
 ## 验证
 
-- Python：`python -m unittest discover -s tests -p "test*.py"`
-- 实际运行：`python static/analyze_sales_patterns.py`（只读共享输入，输出到本项目）。
+- Python：`..\.venv\Scripts\python.exe -m unittest discover -s tests -p "test*.py"`
+- 实际运行：`..\.venv\Scripts\python.exe static/analyze_sales_patterns.py`（只读共享输入，输出到本项目）。
 - 动态服务改动须验证扫描/稳定时序、失败后保留上次结果、原始输入只读及静态入口兼容。
 - 改动交互时运行适用的 `tests/*.cjs`；Node/Playwright 仅为开发依赖，不能成为生产运行依赖。用 `PLAYWRIGHT_MODULE` 指向已安装的 playwright 模块、`BROWSER_BINARY` 指向本机 Chrome。`test_visual_baselines.cjs` 需要先用 `tests/make_smoke_input.py` 生成合成工作簿并构建网页；`test_ui_workflow.cjs` 使用本机输入构建的网页。本机输入是测试数据，网页上的数值只用于核对功能，不作为业务结论。
-
-## GitHub 同步完成条件
-
-本次修改（含文档和配置）通过相应验证后，只提交本任务应纳入版本控制的文件，并推送到当前分支配置的 GitHub 上游。结束任务前逐个核对本次涉及的仓库：用 git ls-remote 查询实际上游分支，确认远端包含本次提交。仅有本地提交或工作区干净不能作为已同步的依据。同步失败时保留本地提交，并报告仓库、提交号和原因。
