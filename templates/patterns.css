@@ -154,7 +154,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .evidence-heading{align-items:center}.evidence-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.search-field input{width:min(30vw,270px);min-height:38px;padding:6px 10px;border:1px solid #c5cfdf;border-radius:8px;font-size:12px}.evidence-mode{display:flex;align-items:center;flex-wrap:wrap;gap:5px;width:100%;margin-top:12px;padding:4px;border:1px solid var(--line);border-radius:9px;background:#f8faff}.evidence-mode-item{min-height:38px;padding:7px 11px;border:0;border-radius:6px;color:#61728a;background:transparent;font-size:12px}.evidence-mode-item.is-active{color:var(--blue);background:#fff;box-shadow:0 1px 3px #17253c12}.evidence-library-button{margin-left:auto;min-height:38px}.library-controls{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;padding:12px 0}.library-controls[hidden]{display:none!important}.library-scope,.library-methods{flex:1 1 100%;margin:0;color:var(--muted);font-size:12px;line-height:1.6}.library-scope{padding:10px 12px;border-radius:8px;background:#f0f5ff}.library-controls .compact-select{display:grid;flex:1 1 180px;gap:5px}.library-controls select{min-height:40px}.library-methods details{margin:6px 0}.library-methods summary{cursor:pointer;min-height:36px;padding:6px 0;color:var(--blue)}
 .page-footer{display:flex;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 2px 0;border-top:1px solid var(--line);color:var(--muted);font-size:12px}.action-status{position:fixed;right:24px;bottom:24px;z-index:50;max-width:min(420px,calc(100vw - 32px));padding:12px 15px;border:1px solid #b8dfd5;border-radius:9px;color:#145a50;background:#f0fdfa;box-shadow:0 6px 24px #10243b26;font-size:13px;opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}.action-status.is-visible{opacity:1;visibility:visible;transform:translateY(0)}
 @media(max-width:1160px){.topbar{grid-template-columns:190px minmax(0,1fr) auto;column-gap:10px;padding-inline:16px}.kpi-grid,.pattern-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.research-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}button,a,select,input{transition:none!important}.action-status{transform:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}button,a,select,input,.action-status{transition:none!important}.action-status{transform:none}}
 
 /* Tables scroll inside their card; the page itself never grows wider than the
    viewport.  The mobile hit-area rule keeps the research controls usable. */
@@ -466,4 +466,78 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
   .topic-finding-item .rule-state{grid-column:1}
   .topic-finding-body{grid-column:1/-1}
   .topic-finding-item .text-button{grid-column:2;grid-row:1;justify-self:end}
+}
+/* Shared study domains. All topics are one click away on a wide screen. */
+.study-nav,.source-research-map{display:grid;grid-template-columns:1.15fr 1fr .85fr 1.25fr;gap:2px 12px;align-items:start;padding:10px 16px}
+.study-nav .subnav-domain,.study-nav .subnav{display:contents}
+.study-nav .domain-item{grid-row:1;justify-self:start;min-height:26px;padding:2px 8px;font-weight:650;color:#5a6981}
+.study-nav .domain-item.is-active{color:var(--blue);background:none}
+.map-group,.topic-links{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:2px}
+.map-group strong{width:100%;font-size:13px;padding:4px 8px}
+.map-group .research-entry,.study-nav .subnav-item{padding:5px 8px;font-size:13px;min-height:32px}
+.study-nav .subnav-item:hover,.study-nav .domain-item:hover,.map-group .research-entry:hover{background:#f2f6fc;color:var(--blue)}
+.study-nav .subnav-item.is-active{background:var(--blue);color:white}
+.study-tools,.topic-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.study-toolbar{margin-block:-9px;min-width:0}
+.study-tools{float:right;margin:0 0 0 6px}
+.study-tools .pattern-context{border:none;padding:0;background:none;margin:0}
+.study-toolbar .study-notes{margin:0}
+.study-tools .button,.study-tools select{min-height:30px;font-size:12px;padding:4px 8px}
+.study-tools .launch-controls{padding:0;background:none}
+#panel-patterns .study-notes{min-height:32px}
+#panel-patterns .study-notes summary{display:list-item}
+#panel-patterns .study-notes[open]{display:block}
+#panel-patterns .topic-finding{clear:both}
+.topic-finding-item.is-target{background:#f2f7ff;box-shadow:inset 3px 0 var(--blue);padding-inline:10px}
+.topic-actions button{white-space:nowrap}
+.score-links .trial-action{padding:5px 12px;background:#e5edff;border-radius:6px;font-weight:650}
+#trialCard{scroll-margin:100px 0 20px}
+#trialContext{display:grid;gap:6px;overflow-wrap:anywhere;color:var(--muted);font-size:12px;margin-bottom:10px}
+#trialContext strong{font-size:14px;color:var(--ink)}
+#trialContext select{min-width:0;width:100%;padding:7px;border-radius:6px;border:1px solid #bac8de;background:white;color:var(--ink);font:inherit}
+#trialCard input[readonly]{background:#f3f6fb;color:#485e79}
+#trialCard .trial-result{overflow-wrap:anywhere}
+#tryProfile{white-space:nowrap}
+.library-controls .compact-select{max-width:100%;min-width:0}
+#libraryRule,#libraryTable{max-width:100%;min-width:0}
+@media(max-width:1150px){
+  .source-research-map{grid-template-columns:1fr 1fr}
+  .study-nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:6px}
+  .study-nav .domain-item{font-size:13px;justify-self:stretch;min-height:40px;padding:4px 0}
+  .study-nav .domain-item.is-active{background:#ebf2ff}
+  .study-nav .topic-links{grid-column:1/-1}
+  .study-nav .topic-links:not(.selected){display:none}
+  .study-nav .subnav-item{min-height:40px}
+}
+@media(max-width:700px){
+  .topic-actions{grid-column:2;grid-row:1;gap:10px}
+  .topic-finding-item .topic-actions .text-button{min-height:38px}
+  .study-toolbar{margin-block:-5px}
+  .study-tools{margin-left:0;gap:6px}
+  .evidence-heading{flex-direction:column}
+  .evidence-heading h2{white-space:nowrap}
+  .evidence-actions .search-field{flex:1 1 100px;min-width:90px}
+  .evidence-actions .search-field input{min-width:0}
+  .study-tools .pattern-context .button{padding-inline:6px}
+  .study-tools .button,.study-tools select{min-height:36px}
+  .study-tools .compact-select span{display:none}
+  .study-nav .subnav-item{font-size:12px;padding-inline:6px}
+  #trialContext select{min-height:42px}
+  .source-research-map{gap:8px}
+}
+
+.forecast-layout:not(:has(.trial-card)){grid-template-columns:minmax(0,1fr)}
+.forecast-aside:not(:has(.trial-card)){display:none}
+.score-detail .trial-card{margin-top:12px;padding:16px;min-width:0}
+.score-detail .trial-card h2{font-size:15px}
+@media(min-width:970px){
+  .score-detail .trial-card{display:grid;grid-template-columns:minmax(225px,1.6fr) repeat(3,minmax(105px,.7fr)) minmax(160px,1fr);align-items:center;gap:8px 18px}
+  .score-detail .trial-card .card-heading,.score-detail .trial-footnote,.score-detail .field-error{grid-column:1/-1;margin:0}
+  .score-detail .trial-result{grid-column:-2;margin:0}
+  .score-detail #trialContext{margin-bottom:0}
+  .score-detail #trialDaysField[hidden]+.trial-field{grid-column:span 2}
+}
+@media(max-width:700px){
+  .score-detail .trial-card{padding:12px}
+  .score-detail .trial-field input{font-size:15px}
 }

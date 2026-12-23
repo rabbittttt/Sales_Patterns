@@ -79,7 +79,7 @@ const cardByTitle = (page, title) => page.locator("#patternPanels .pattern-card"
     await page.goto(pathToFileURL(reportPath).href);
     await page.locator("#stageFilter").selectOption("平销");
     const overview = await page.locator("#ruleFindings").innerText();
-    assert.match(overview, /日历节奏/);
+    assert.match(overview, /日历规律/);
     assert.match(overview, /季末月 \/ 前后月[\s\S]*175%[\s\S]*仅解释历史/);
     assert.match(await page.locator("#discovery").innerText(), /季末月日均比前后月高 75%/);
     assert.equal(await page.locator("#discovery .plot-x").first().innerText(), "25Q1");
@@ -95,7 +95,7 @@ const cardByTitle = (page, title) => page.locator("#patternPanels .pattern-card"
     assert.ok(await cardByTitle(page, "相邻月：本月是上月的多少？").count());
     assert.ok(await page.locator("#patternPanels .bar-axis-note").count(), "ratio bars should explain their 100% reference");
 
-    await openPattern(page, "lifecycle", "similar");
+    await openPattern(page, "cycles", "similar");
     assert.equal(await finding.isVisible(), false, "a topic without preset conclusions should not keep a stale banner");
 
     await openPattern(page, "lifecycle", "launch");

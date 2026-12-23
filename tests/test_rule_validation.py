@@ -99,6 +99,8 @@ class RuleValidationTests(TestCase):
             return {r["rule"]: r for r in validate(panel, curves) if r["model"] == "丙" and
                     r["method"] == "整车留出" and r["status"] == "有效"}
         good = last()
+        self.assertEqual(good[PRESALE]["rule_id"], "presale")
+        self.assertEqual(good[PRESALE]["opening"], good[PRESALE]["actual"] * good[PRESALE]["denominator"])
         self.assertEqual((good[PRESALE]["baseline"], good[PRESALE]["prediction"]), (.2, .4))
         self.assertAlmostEqual(good[CONVERSION]["prediction"], .7)
         self.assertAlmostEqual(good[CANCELLATION]["prediction"], .7)
@@ -137,6 +139,10 @@ class RuleValidationTests(TestCase):
         self.assertEqual((opening["丙"]["status"], opening["丙"]["factor"], opening["丙"]["prediction"]), ("有效", .2, 100))
         short = [dict(row, launch_end=row["launch_start"]+12*DAY) for row in panel if row["life"] <= 13]
         self.assertFalse(any(r["rule"] == LAUNCH_END for r in validate(short)))
+        missing_d2 = [row for row in panel if not (row["model"] == "乙" and row["life"] == 2)]
+        self.assertNotIn("乙", {r["model"] for r in validate(missing_d2) if r["rule"] == FIRST_WEEK})
+        zero_d2 = [dict(row, value=0) if row["life"] == 2 else row for row in panel]
+        self.assertIn("乙", {r["model"] for r in validate(zero_d2) if r["rule"] == FIRST_WEEK})
         gap = [row for row in panel if not (row["model"] == "乙" and row["life"] == 16)]
         self.assertNotIn("乙", {r["model"] for r in validate(gap) if r["rule"] == LAUNCH_END})
 
@@ -178,6 +184,12 @@ class RuleValidationTests(TestCase):
                 row["source"] = "平销来源｜乙by天"
         rules = {r["model"]: r["rule"] for r in handoffs(panel)}
         self.assertEqual(rules, {"甲": HANDOFF, "乙": HANDOFF_CROSS, "丙": HANDOFF})
+        for row in panel:
+            if row["stage"] == "平销":
+                row["source"] = ("其他来源" if row["model"] == "丙" else "平销来源") + "｜" + row["model"] + "by天"
+        cross = {r["model"]: r for r in handoffs(panel)}
+        self.assertEqual(cross["丙"]["rule_id"], "handoffCross")
+        self.assertEqual((cross["乙"]["train_periods"], cross["丙"]["train_periods"]), (1, 0))
 
 
 if __name__ == "__main__":

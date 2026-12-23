@@ -1,6 +1,31 @@
-const researchDomains={calendar:["months","week","holiday","cycles"],lifecycle:["launch","similar","structure","hourly"],orders:["lags"]};
+// One catalogue for the four pages. The same source panel serves presale progress
+// during the small-order window and conversion curves during launch.
+function researchGroups(){
+  const small=state.metric==="小订数量";
+  return [
+    {key:"calendar",label:"日历规律",patterns:["months","week","holiday"],
+      ids:["week","monthEnd","quarterEnd","holiday"],tables:["weekly","months","monthly","monthProgress","monthSegments","quarterEnd","annual","holidays"]},
+    {key:"cycles",label:"周期惯性",patterns:["cycles","similar"],
+      ids:["day","adjacentWeek","month","year"],tables:["comparisons","deposits","locks","periodCoverage"]},
+    {key:"lifecycle",label:"生命周期",patterns:small?["structure","launch"]:["launch"],
+      ids:["launch","firstWeek","launchEnd","handoff","handoffCross","presale"],
+      tables:["lifecycle","launchPeriods","launchPacing","launchHandoffs","sourceEarly",...(small?["sourceCurves"]:[])]},
+    {key:"orders",label:"订单关系",patterns:small?["hourly","lags"]:["structure","hourly","lags"],
+      ids:["conversion","cancellation"],tables:[...(small?[]:["sourceCurves"]),"sourceHourly","lags"]}
+  ];
+}
+const domainBar=document.querySelector(".subnav-domain");
+for(const group of researchGroups()){
+  const button=el("button","domain-item",group.label,domainBar);
+  button.type="button";button.id="domain-"+group.key;button.dataset.domain=group.key;button.setAttribute("role","tab");
+  el("div","topic-links",null,document.querySelector(".subnav")).id="links-"+group.key;
+}
 let launchShowAll=false;
-function patternDomain(pattern){return Object.keys(researchDomains).find(k=>researchDomains[k].includes(pattern))||"calendar";}
+function patternDomain(pattern){return researchGroups().find(g=>g.patterns.includes(pattern))?.key;}
+function topicLabel(key){
+  if(key==="structure")return state.metric==="小订数量"?"小订进度与退订":"转化与订单结构";
+  return $("pattern-"+key).textContent;
+}
 function patternAvailable(pattern){
   if(state.metric==="小订数量")return !["launch","holiday","lags"].includes(pattern);
   return !(pattern==="structure"&&state.metric==="交车锁单");
@@ -12,14 +37,19 @@ function renderResearchNavigation(){
     b.classList.toggle("is-active",selected);b.setAttribute("aria-selected",String(selected));b.tabIndex=selected?0:-1;
     b.disabled=false;
   });
-  document.querySelectorAll("[data-pattern]").forEach(b=>{
-    b.hidden=patternDomain(b.dataset.pattern)!==domain;b.disabled=false;
-    b.title=patternAvailable(b.dataset.pattern)?"":"当前口径不适用，点击查看说明";
-    if(b.dataset.pattern==="structure")b.textContent=state.metric==="小订数量"?"小订进度与退订":"转化与订单结构";
-  });
-  const names={calendar:"研究日历",lifecycle:"阶段进度",orders:"订单关系"};
+  for(const group of researchGroups()){
+    const links=$("links-"+group.key);
+    links.classList.toggle("selected",domain===group.key);
+    group.patterns.forEach((key,i)=>{
+      const b=$("pattern-"+key);
+      if(links.children[i]!==b)links.insertBefore(b,links.children[i]||null);
+      b.textContent=topicLabel(key);
+      b.title=patternAvailable(key)?"":"当前口径不适用";
+      b.hidden=!patternAvailable(key)&&key!==state.pattern&&group.patterns.some(patternAvailable);
+    });
+  }
   const active=document.querySelector('[data-pattern="'+state.pattern+'"]');
-  $("pageDescription").textContent="研究主题："+names[domain]+" · 当前专题："+(active?.textContent||"");
+  $("pageDescription").textContent="研究主题："+$("domain-"+domain).textContent+" · 当前专题："+(active?.textContent||"");
   const context=$("patternContext");if(context){
     clear(context);
     const evidence=el("button","button button-quiet","核对本专题证据",context);evidence.type="button";
@@ -29,8 +59,6 @@ function renderResearchNavigation(){
       }
       openLibrary(({months:"monthProgress",week:"weekly",holiday:"holidays",cycles:"comparisons",launch:"launchPeriods",structure:"sourceCurves",hourly:"sourceHourly",lags:"lags"})[state.pattern]);
     });
-    const match=validationCandidates().find(r=>r.pattern===state.pattern&&!r.historical&&!r.auxiliary&&r.example);
-    if(match)action(context,"查看验证 →",()=>openScore(match),"text-button");
   }
 }
 function lagRows(){
@@ -39,7 +67,7 @@ function lagRows(){
 }
 // Each topic opens with its conclusions: the reading, how consistent it is,
 // whether it was validated and how it is used in a forecast.
-const topicCandidateIds={months:["monthEnd","quarterEnd","month"],week:["week"],holiday:["holiday"],
+const topicCandidateIds={months:["monthEnd","quarterEnd"],week:["week"],holiday:["holiday"],
   cycles:["month","adjacentWeek","day","year"],launch:["launch","firstWeek","launchEnd","handoff","handoffCross"]};
 function topicScopeText(){
   const scope=state.model!=="__ALL__"?state.model:state.category!=="__ALL__"?state.category:"全部车型";
@@ -55,29 +83,43 @@ function setTopicFinding(items,note){
   const list=el("ul","topic-finding-list",null,root);
   for(const item of items){
     const row=el("li","topic-finding-item"+(item.empty?" is-empty":""),null,list);
+    if(item.id){
+      row.dataset.rule=item.id;
+      if(state.studyRule===item.id)row.classList.add("is-target");
+    }
     const tag=el("span","rule-state "+(item.stateKey||"descriptive"),item.stateLabel||"仅作描述",row);
     if(item.stateReason)tag.title=item.stateReason;
     const body=el("div","topic-finding-body",null,row);
     el("strong","",item.text,body);
     if(item.meta)el("span","topic-finding-meta",item.meta,body);
     if(item.use)el("span","topic-finding-use",item.use,body);
-    if(item.action)action(row,item.action[0],item.action[1],"text-button");
+    if(item.action||item.record){
+      const links=el("div","topic-actions",null,row);
+      if(item.record)action(links,"样本",()=>openRuleEvidence(item.record)).setAttribute("aria-label","样本 · "+item.record.label);
+      if(item.action)action(links,item.action[0],item.action[1]);
+    }
   }
   if(note)el("p","topic-finding-note",note,root);
 }
 function candidateFinding(r){
-  if(!r.finding)return {empty:true,stateKey:"empty",stateLabel:"暂不可判断",text:r.label,meta:r.assessment.reason};
+  if(!r.finding)return {id:r.id,record:r.example?r:null,action:r.stats.gain!==null?["查看验证 →",()=>openScore(r)]:null,empty:true,stateKey:"empty",stateLabel:"暂不可判断",text:r.label,meta:r.assessment.reason};
   const s=r.finding.stats;
   const meta=r.ratio?[scopeText(s)]:[agreeText(r),historyLabel(r),s.periods>1&&num(s.p25)!==null?"中间50% "+rangeText(r):""];
   const validated=!r.historical&&r.stats.gain!==null;
-  return {stateKey:r.historical?"descriptive":r.assessment.key,
+  return {id:r.id,record:r.example||r.historical||r.id==="week"||r.id==="monthEnd"?r:null,stateKey:r.historical?"descriptive":r.assessment.key,
     stateLabel:r.historical?(r.explanatory?"仅解释历史":"历史对照"):r.assessment.label,
     stateReason:r.assessment.reason,text:valuePhrase(r),meta:meta.filter(Boolean).join(" · "),use:r.use,
     action:validated?["查看验证 →",()=>openScore(r)]:null};
 }
 function renderCandidateFinding(ids,extra=[],note=""){
   const candidates=validationCandidates();
-  setTopicFinding(ids.map(id=>candidates.find(r=>r.id===id)).filter(Boolean).map(candidateFinding).concat(extra),note);
+  const list=ids.map(id=>candidates.find(r=>r.id===id)).filter(Boolean);
+  const selected=list.find(r=>r.id===state.studyRule);
+  if(selected){
+    list.splice(list.indexOf(selected),1);
+    list.unshift(selected);
+  }
+  setTopicFinding(list.map(candidateFinding).concat(extra),note);
 }
 function monthSegmentRows(metric){
   return resultBase("month_segments",metric).filter(r=>r.status==="有效"&&dateOnly(r.start)>=state.start&&dateOnly(r.end)<=state.end);

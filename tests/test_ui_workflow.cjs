@@ -35,7 +35,7 @@ function parseCsv(text) {
   return records;
 }
 async function choosePattern(page,key) {
-  const domains={months:"calendar",week:"calendar",holiday:"calendar",cycles:"calendar",launch:"lifecycle",structure:"lifecycle",hourly:"lifecycle",lags:"orders"};
+  const domains={months:"calendar",week:"calendar",holiday:"calendar",cycles:"cycles",similar:"cycles",launch:"lifecycle",structure:await page.locator('[data-metric="小订数量"]').getAttribute("aria-pressed")==="true"?"lifecycle":"orders",hourly:"orders",lags:"orders"};
   const tab=page.locator("#pattern-"+key);
   if(!await tab.isVisible())await page.locator('[data-domain="'+domains[key]+'"]').click();
   await tab.click();
@@ -118,7 +118,7 @@ async function capture(page, filename) {
       await page.locator("#stageFilter").selectOption("首销");
       await page.locator("#nav-overview").click();
       await page.locator("#stageFilter").selectOption("首销");
-      const monthEntry = page.getByRole("button", {name: /月份和月内进度/});
+      const monthEntry = page.getByRole("button", {name: "月度与月内",exact:true});
       assert.equal(await monthEntry.count(), 1);
       await monthEntry.click();
       assert.equal(await page.locator("#pageTitle").innerText(), "规律研究");
@@ -276,6 +276,10 @@ async function capture(page, filename) {
       assert.equal(await fixture.evaluate(()=>new URLSearchParams(location.hash.slice(1)).get("profileKey")),await fixture.locator("#forecastProfile").inputValue());
       assert.equal(await fixture.locator("#backtestTableWrap tbody tr").count(),2);
       assert.ok((await fixture.locator("#forecastKpis").innerText()).includes("16% / 8%"));
+      await fixture.locator("#tryProfile").click();
+      assert.equal(await fixture.locator("#trialBase").inputValue(),"100");
+      assert.equal(await fixture.locator("#trialFactor").inputValue(),"1");
+      assert.match(await fixture.locator("#trialResult").innerText(),/100 辆/);
       await fixture.locator("#panel-forecast .profile-detail summary").click();assert.ok((await fixture.locator("#forecastSelection").innerText()).includes("非业务数据"));
       await fixture.setViewportSize({width:390,height:844});assert.ok(await fixture.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       assert.equal(await fixture.locator("#backtestChart").getAttribute("tabindex"),"0");

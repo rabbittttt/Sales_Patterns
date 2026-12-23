@@ -19,6 +19,13 @@ HANDOFF_CROSS = "首销结束后首周是末周的多少？（跨来源）"
 PRESALE = "小订首日完成了全期的多少？"
 CONVERSION = "首销D7累计小订转化率"
 CANCELLATION = "首销D7累计退订率"
+# Stable identifiers shared by the study, validation, and evidence panels.
+RULE_IDS = {
+    WEEK: "week", MONTH_END: "monthEnd", MONTH: "month", LAUNCH: "launch",
+    FIRST_WEEK: "firstWeek", LAUNCH_END: "launchEnd", HANDOFF: "handoff",
+    HANDOFF_CROSS: "handoffCross", PRESALE: "presale",
+    CONVERSION: "conversion", CANCELLATION: "cancellation",
+}
 FOCUS = {"小订数量", "留存大定", "交车锁单"}
 KEY = ("model", "metric", "stage", "cycle", "source")
 DAY = timedelta(days=1)
@@ -41,7 +48,7 @@ def _key(row):
 
 def _sample(key, rule, start, end, actual, baseline, basis, *, denominator=None, problem=""):
     sample = dict(zip(KEY, key))
-    sample.update(rule=rule, start=start, end=end, cutoff=start-DAY, period=start.isoformat(),
+    sample.update(rule=rule, rule_id=RULE_IDS[rule], start=start, end=end, cutoff=start-DAY, period=start.isoformat(),
                   unit="台" if rule not in (PRESALE, CONVERSION, CANCELLATION) else "比例",
                   actual=actual, baseline=baseline, denominator=denominator, basis=basis, status=problem)
     return sample
@@ -83,7 +90,8 @@ def _calendar_samples(series, results):
         key = _key(row)
         if key not in series or row["kind"] != "月" or row["status"] != "有效":
             continue
-        if not row["previous"] or row["current"] is None:
+        if not (_valid(row["previous"]) and row["previous"] > 0 and _valid(row["current"])
+                and row["previous_days"] > 0 and row["current_days"] > 0):
             continue
         baseline = row["previous"] / row["previous_days"] * row["current_days"]
         yield _sample(key, MONTH, row["start"], row["end"], row["current"], baseline,
@@ -104,7 +112,9 @@ def _activity_samples(series, bounds, small_totals, cutoff):
                 (stage == "小订阶段" and metric == "小订数量")):
             head = days.get(first)
             rest = _total(days, first+2*DAY, 5)
-            if _valid(head) and head > 0 and rest is not None:
+            # Match the study panel's complete D1–D7 cohort. D2 is observed by
+            # the cutoff, although only D1 provides the baseline for D3–D7.
+            if _valid(head) and head > 0 and _valid(days.get(first+DAY)) and rest is not None:
                 yield _sample(key, FIRST_WEEK, first+2*DAY, opening, rest, head*5,
                               "首日量 × 5 天 × 历史第3至7天/首日倍率")
         if (stage == "首销" and metric in {"交车锁单", "留存大定"} and finish < cutoff
@@ -129,8 +139,10 @@ def _activity_samples(series, bounds, small_totals, cutoff):
                 small_totals[model, first, finish].append(total)
                 if length > 1:
                     # The held-out total and duration are evaluation facts only.
-                    yield _sample(key, PRESALE, first, finish, days[first]/total, None,
+                    sample = _sample(key, PRESALE, first, finish, days[first]/total, None,
                                   "历史等速首日份额中位数 → 历史首日实际份额中位数", denominator=total)
+                    # For the optional inverse calculation only, never a training input.
+                    yield dict(sample, opening=days[first])
 
 
 def _handoff_samples(results):
@@ -143,6 +155,9 @@ def _handoff_samples(results):
         key = (row["model"], row["metric"], "首销", row["cycle"], row["source"])
         if _valid(row.get("after7_total")) and _valid(row.get("before_total")) and row["before_total"] > 0:
             cross = row.get("source_relation7", row.get("source_relation")) == "跨来源"
+            if cross:
+                # Keep each source pair separate even when the launch source is identical.
+                key = (*key[:-1], f"{row['source']} → {row.get('current_source', '')}")
             yield _sample(key, HANDOFF_CROSS if cross else HANDOFF, start, end, row["after7_total"], row["before_total"],
                           "首销末周总量 × 历史首销后首周倍率" + ("（首销与平销来源不同）" if cross else ""))
 

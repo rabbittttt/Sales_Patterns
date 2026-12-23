@@ -36,7 +36,7 @@ const state = {
   category:"__ALL__", model:"__ALL__", stage:"",
   start:"", end:"", grain:"月", launchGrain:"周", compare:false, search:"", pageNo:0,
   forecastModel:"", forecastGrain:"月", profileKey:"",
-  libraryTable:"rules", libraryMetric:"__ALL__", libraryCategory:"__ALL__", libraryStage:"__ALL__",libraryGrain:"__ALL__",
+  libraryTable:"rules", libraryMetric:"__ALL__", libraryRule:"", studyRule:"",libraryGrain:"__ALL__",
   yearWindow:"28", similarModel:"", similarDays:"28", similarMode:"normalized", similarEnd:"", similarPeer:"",
   focusRule:"",breakdown:"model",sourceCurve:"", sourceHourMetric:"", sourceHourStage:""
 };
@@ -847,19 +847,22 @@ function recommendedTopic(){
 }
 function renderSourceMap(){
   const root=$("sourceResearchMap");clear(root);
-  const topics=[["week","周内节奏"],["cycles","相邻周期"],["months","月份和月内进度"],["holiday","节假日"],
-    ["launch","上市后销量节奏"],["similar","相似走势"],["structure",state.metric==="小订数量"?"小订与退订":"转化与退订"],
-    ["hourly","分时节奏"],["lags","大定到锁单"]];
-  el("strong","","研究专题",root);
-  for(const [pattern,title] of topics.filter(x=>patternAvailable(x[0])))
-    action(root,title,()=>activatePattern(pattern),"research-entry");
+  for(const group of researchGroups()){
+    const list=group.patterns.filter(patternAvailable);
+    if(!list.length)continue;
+    const section=el("div","map-group",null,root);
+    el("strong","",group.label,section);
+    for(const pattern of list)action(section,topicLabel(pattern),()=>activatePattern(pattern),"research-entry");
+  }
 }
 
 // include: validation_stats.js
 // include: validation.js
 function libraryDefinitions(){
   const base=[["model","车型"],["metric","指标"],["stage","阶段"],["cycle","批次"],["source","来源"]];
-  const ruleColumns=[["category","车型组"],["metric","指标"],["stage","阶段"],["pattern","规律"],["typical","典型比例","pct"],["p25","周期P25","pct"],["p75","周期P75","pct"],["models","车型数"],["samples","样本数"],["periods","周期数"],["years","年份数"],["conclusion","描述"],["train_ratio","历史比例","pct"],["validation_year","验证年度"],["validation_ratio","验证年度比例","pct"],["validation_status","验证情况"],["validation_note","验证说明"],["validation_models","共同验证车型数"],["validation_train_years","训练年数"],["detail_sheet","证据类型"]];
+  const ruleColumns=[["domain","研究方向"],["pattern","规律"],["category","车型组"],["metric","指标"],["stage","阶段"],
+    ["typical","典型比例","pct"],["p25","周期P25","pct"],["p75","周期P75","pct"],["models","车型数"],
+    ["samples","样本数"],["periods","周期数"],["years","年份数"],["validation_status","验证情况"],["detail_sheet","研究专题"]];
   const periodColumns=[["role","环节"],["metric","指标"],["stage","阶段"],["kind","周期"],["transition","周期转换"],["dimension","分类维度"],["category","类别"],["models","车型数"],["pairs","比较对数"],["periods","不同周期"],["years","年份数"],["ratio","总量比","pct"],["daily_ratio","日均比","pct"],["p25","周期P25","pct"],["p75","周期P75","pct"],["above100","高于100%占比","pct"],["yearly","分年日均比"],["evidence","证据说明"],["status","状态"]];
   const raw=(key)=>result[key]||[];
   const def=(key,title,records,columns,note)=>({key,title,records,columns,note});
@@ -907,10 +910,21 @@ function libraryColumns(table){
   return unique(table.records.flatMap(r=>Object.keys(r))).map(k=>[k,labels[k]||k,/wape|bias/.test(k)?"pct":undefined]);
 }
 function libraryRows(){
+  const scopeName=state.model!=="__ALL__"?state.model:state.category==="__ALL__"?"全部车型":state.category;
   const table=currentLibrary();
   const grainMatches=r=>state.libraryGrain==="__ALL__"||(r.grain||r.kind)===state.libraryGrain;
-  if(table.key==="ruleValidation")return validationRows().map(r=>({...r,reference:validationReference(r)}));
-  if(table.key==="rules")return validationCandidates().filter(item=>item.finding).map(item=>{const r=item.finding;return ({category:state.model!=="__ALL__"?state.model:state.category,metric:state.metric,stage:state.stage,pattern:r.title,typical:r.stats.typical,p25:r.stats.p25,p75:r.stats.p75,models:r.stats.models,samples:r.stats.samples,periods:r.stats.periods,years:r.years,conclusion:"当前范围描述",validation_status:ruleVerdict(item),detail_sheet:r.pattern});});
+  if(table.key==="ruleValidation")return validationRows().filter(r=>!state.libraryRule||ruleId(r)===state.libraryRule)
+    .map(r=>({...r,reference:validationReference(r)}));
+  if(table.key==="rules") {
+    const candidates=validationCandidates();
+    return researchGroups().flatMap(group=>candidates.filter(r=>r.finding&&group.ids.includes(r.id)).map(item=>{
+      const r=item.finding;
+      return {domain:group.label,category:scopeName,metric:item.auxiliary?item.example?.metric:state.metric,
+        stage:state.stage,pattern:r.title,typical:r.stats.typical,p25:r.stats.p25,p75:r.stats.p75,
+        models:r.stats.models,samples:r.stats.samples,periods:r.stats.periods,years:r.years,
+        validation_status:ruleVerdict(item),detail_sheet:topicLabel(r.pattern)};
+    }));
+  }
   if(table.key==="coverage"){
     const series=currentSeries(state.metric),dates=series.map(r=>r.date).sort();
     return [{metric:state.metric,stage:state.stage,models:unique(series.map(r=>r.model)).length,observations:series.length,dates:unique(dates).length,start:dates[0],end:dates[dates.length-1]}];
@@ -918,7 +932,7 @@ function libraryRows(){
   if(["audit","sourceInventory"].includes(table.key))return table.records;
   if(table.key==="months")return Array.from({length:12},(_,i)=>{
     const list=comparisons("月",state.metric).filter(r=>Number(dateOnly(r.start).slice(5,7))===i+1),s=summary(list,"daily_ratio"),total=summary(list,"ratio");
-    return {category:state.model!=="__ALL__"?state.model:state.category,metric:state.metric,stage:state.stage,month:i+1,models:s.models,pairmodels:s.models,pairs:s.samples,periods:s.periods,years:unique(list.map(r=>dateOnly(r.start).slice(0,4))).length,ratio:total.typical,daily:s.typical,conclusion:s.samples?"当前范围完整相邻月":"样本不足"};
+    return {category:scopeName,metric:state.metric,stage:state.stage,month:i+1,models:s.models,pairmodels:s.models,pairs:s.samples,periods:s.periods,years:unique(list.map(r=>dateOnly(r.start).slice(0,4))).length,ratio:total.typical,daily:s.typical,conclusion:s.samples?"当前范围完整相邻月":"样本不足"};
   });
   if(table.key==="lags")return lagRows();
   if(table.key==="weekly")return weeklyStats(state.metric).valid.map(r=>({...r,vsWorkday:r.indexes.map(v=>v/r.workday)}));
@@ -929,7 +943,7 @@ function libraryRows(){
   if(["deposits","locks","periodCoverage"].includes(table.key)){
     const list=(result.period_comparisons||[]).filter(r=>inScope(r,state.metric)&&recordInWindow(r)&&grainMatches(r)),groups=new Map();
     for(const row of list){const key=[row.kind,row.transition||""].join("|");if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
-    return [...groups.values()].map(rs=>{const valid=rs.filter(r=>r.status==="有效"),s=summary(valid,"daily_ratio"),t=summary(valid,"ratio");return {metric:state.metric,stage:state.stage,role:metricName(state.metric),kind:rs[0].kind,transition:rs[0].transition,category:state.category,models:s.models,pairs:s.samples,periods:s.periods,ratio:t.typical,daily_ratio:s.typical,p25:s.p25,p75:s.p75,total:rs.length,valid:valid.length,current_incomplete:rs.filter(r=>r.status==="本期不完整").length,previous_incomplete:rs.filter(r=>r.status==="前期缺失或不完整").length,negative:rs.filter(r=>/负/.test(r.status||"")).length,previous_zero:rs.filter(r=>r.status==="前期为零").length,status:s.samples?"当前范围重算":"样本不足"};});
+    return [...groups.values()].map(rs=>{const valid=rs.filter(r=>r.status==="有效"),s=summary(valid,"daily_ratio"),t=summary(valid,"ratio");return {metric:state.metric,stage:state.stage,role:metricName(state.metric),kind:rs[0].kind,transition:rs[0].transition,category:scopeName,models:s.models,pairs:s.samples,periods:s.periods,ratio:t.typical,daily_ratio:s.typical,p25:s.p25,p75:s.p75,total:rs.length,valid:valid.length,current_incomplete:rs.filter(r=>r.status==="本期不完整").length,previous_incomplete:rs.filter(r=>r.status==="前期缺失或不完整").length,negative:rs.filter(r=>/负/.test(r.status||"")).length,previous_zero:rs.filter(r=>r.status==="前期为零").length,status:s.samples?"当前范围重算":"样本不足"};});
   }
   return table.records.filter(r=>{
     if(!grainMatches(r))return false;
@@ -948,13 +962,39 @@ function renderLibraryControls(){
   $("libraryControls").hidden=state.evidence!=="library";
   if(state.evidence!=="library")return;
   const table=currentLibrary();state.libraryTable=table.key;
-  setOptions($("libraryTable"),libraryTables.map(t=>({value:t.key,label:t.title})),table.key);
-  const choices=(field)=>unique(table.records.map(r=>r[field]).filter(v=>typeof v==="string")).sort((a,b)=>a.localeCompare(b,"zh-CN"));
-  for(const [field,id,key,label] of [["metric","libraryMetric","libraryMetric","全部指标"],["stage","libraryStage","libraryStage","全部阶段"],["category","libraryCategory","libraryCategory","全部分类"]]){
-    const values=field==="category"?unique(table.records.map(r=>r.category||(r.model?categoryOf(r.model):null))).sort():field==="metric"&&table.key==="sourceCurves"?choices("curve"):choices(field);
-    if(field==="metric"&&table.key==="sourceCurves"&&state.libraryMetric!=="__ALL__"&&!values.includes(state.libraryMetric))values.push(state.libraryMetric);
-    setOptions($(id),[{value:"__ALL__",label},...values.map(v=>({value:v,label:v}))],state[key]);state[key]=$(id).value;
-    $(id).closest("label").hidden=field!=="metric"||!["sourceEarly","sourceCurves","sourceHourly"].includes(table.key);
+  const picker=$("libraryTable");clear(picker);
+  const groups=[...researchGroups(),{label:"验证与回测",tables:["rules","ruleValidation","profiles","backtests"]},
+    {label:"数据范围与来源",tables:["coverage","models","audit","sourceInventory"]}];
+  for(const group of groups){
+    const section=el("optgroup","",null,picker);section.label=group.label;
+    for(const key of group.tables){
+      const item=libraryTables.find(t=>t.key===key);
+      if(item)el("option","",item.title,section).value=key;
+    }
+  }
+  picker.value=table.key;
+  const filter=$("libraryRule");
+  filter.closest("label").hidden=table.key!=="ruleValidation";
+  if(table.key==="ruleValidation"){
+    const rules=validationCandidates().filter(r=>!r.historical);
+    setOptions(filter,[{label:"全部规律",value:""}],"");
+    for(const group of researchGroups()){
+      const list=rules.filter(r=>group.ids.includes(r.id));
+      if(!list.length)continue;
+      const section=el("optgroup","",null,filter);section.label=group.label;
+      for(const rule of list)el("option","",rule.label,section).value=rule.id;
+    }
+    if(rules.some(r=>r.id===state.libraryRule))filter.value=state.libraryRule;
+    state.libraryRule=filter.value;
+  }
+  const auxiliary=["sourceEarly","sourceCurves","sourceHourly"].includes(table.key);
+  const source=$("libraryMetric");
+  source.closest("label").hidden=!auxiliary;
+  if(auxiliary){
+    const values=unique(table.records.map(r=>table.key==="sourceCurves"?r.curve:r.metric).filter(Boolean)).sort();
+    if(table.key==="sourceCurves"&&state.libraryMetric!=="__ALL__"&&!values.includes(state.libraryMetric))values.push(state.libraryMetric);
+    setOptions(source,[{value:"__ALL__",label:"全部源表指标"},...values.map(v=>({value:v,label:v}))],state.libraryMetric);
+    state.libraryMetric=source.value;
   }
   const grainControl=$("libraryGrain");
   const supportsGrain=["comparisons","launchPeriods","launchPacing","profiles","backtests","periodCoverage","deposits","locks"].includes(table.key);
@@ -962,7 +1002,15 @@ function renderLibraryControls(){
   const grainValues=unique([...table.records.map(r=>r.grain||r.kind),state.libraryGrain==="__ALL__"?null:state.libraryGrain]).filter(v=>["日","周","月","年"].includes(v)).sort((a,b)=>["日","周","月","年"].indexOf(a)-["日","周","月","年"].indexOf(b));
   setOptions(grainControl,[{value:"__ALL__",label:"全部周期"},...grainValues.map(value=>({value,label:value}))],state.libraryGrain);
   if(!supportsGrain)state.libraryGrain="__ALL__";
-  const scope=document.querySelector(".library-scope");if(scope)scope.textContent=["audit","sourceInventory"].includes(table.key)?"此表说明整份输入文件的结构与读取情况，没有口径或日期维度。":"随全局车型、阶段和日期范围筛选；周期记录须完整落窗。"+(["sourceEarly","sourceCurves","sourceHourly"].includes(table.key)?"辅助源表保留原指标名称，可在此选择源指标，不代表当前主口径。日期未知的记录单列状态保留核对，不参与图表。":"主指标为“"+metricName(state.metric)+"”。");
+  const scope=document.querySelector(".library-scope");
+  const exceptions={
+    audit:"全文件 · 不限日期与车型",sourceInventory:"全文件 · 不限日期与车型",
+    models:"全局车型、口径与阶段 · 属性不按日期切分",
+    launchHandoffs:"按首销结束日对齐 · 覆盖首销和平销",
+    ruleValidation:"全局范围内的验证目标 · 训练可使用窗口前历史",
+    lags:"留存大定与交车锁单配对 · 全局车型、阶段与日期"
+  };
+  scope.textContent=exceptions[table.key]||(auxiliary?"全局车型、阶段与日期 · 源表指标独立，未知日期仅供核对":"全局范围 · "+topicScopeText());
   const method=$("libraryMethods");clear(method);
   if(["coverage","audit","periodCoverage","models"].includes(table.key)){
     const detail=el("details","","",method);el("summary","","查看数据来源、方法与日历",detail);
@@ -971,10 +1019,10 @@ function renderLibraryControls(){
     Object.entries(meta.calendar_sources||{}).forEach(([year,url])=>el("p","",year+"年日历来源："+url,detail));
   }
 }
-function openLibrary(key="rules"){
+function openLibrary(key="rules",rule="",search="",grain=""){
   const fromTopic=state.page==="patterns";
-  state.libraryGrain=fromTopic&&["launchPeriods","launchPacing"].includes(key)?state.launchGrain:fromTopic&&key==="comparisons"?state.grain:"__ALL__";
-  state.evidence="library";state.libraryTable=key;state.libraryMetric=key==="sourceHourly"?state.metric:key==="sourceCurves"&&fromTopic&&state.sourceCurve?state.sourceCurve:"__ALL__";state.libraryCategory="__ALL__";state.libraryStage="__ALL__";state.search="";state.pageNo=0;$("evidenceSearch").value="";
+  state.libraryGrain=grain||(fromTopic&&["launchPeriods","launchPacing"].includes(key)?state.launchGrain:fromTopic&&key==="comparisons"?state.grain:"__ALL__");
+  state.evidence="library";state.libraryTable=key;state.libraryMetric=key==="sourceHourly"?state.metric:key==="sourceCurves"&&fromTopic&&state.sourceCurve?state.sourceCurve:"__ALL__";state.libraryRule=rule;state.search=search;state.pageNo=0;$("evidenceSearch").value=search;
   document.querySelectorAll("[data-evidence]").forEach(b=>{const on=b.dataset.evidence==="library";b.classList.toggle("is-active",on);b.setAttribute("aria-pressed",String(on));});
   updatePage("evidence");
 }
@@ -1020,7 +1068,7 @@ function updatePage(page,save=true){
   if(previousPage!==page||previousStage!==state.stage){cache.clear();updateFilters(false);renderRangeNotice();}
   const info={
     overview:["研究首页","查看当前范围的发现与覆盖，选择下一步研究问题。"],
-    patterns:["规律研究","日历、阶段进度与订单关系，各有独立研究范围和证据。"],
+    patterns:["规律研究","日历规律、周期惯性、生命周期与订单关系。"],
     forecast:["预测验证","比较同车型历史回测与简单基准，判断规律的预测价值。"],
     evidence:["数据证据","按当前范围核对原始观测、统计依据和完整性。"]
   }[page];
@@ -1029,7 +1077,10 @@ function updatePage(page,save=true){
   document.querySelectorAll(".page-panel").forEach(p=>p.hidden=p.id!=="panel-"+page);
   if(page==="overview")renderOverview();if(page==="patterns")renderPatterns();if(page==="forecast")renderForecast();if(page==="evidence")renderEvidence();
   showUpdate($("panel-"+page));
-  if(save){saveRoute(true);window.scrollTo({top:0});}
+  if(save){
+    clearTimeout(statusTimer);$("actionStatus").classList.remove("is-visible");
+    saveRoute(true);window.scrollTo({top:0,behavior:"instant"});
+  }
 }
 function refresh(resetPage=true){
   cache.clear();
@@ -1065,7 +1116,7 @@ function announce(message){
   node.textContent=message;node.classList.add("is-visible");
   statusTimer=setTimeout(()=>node.classList.remove("is-visible"),5000);
 }
-const routeKeys=["page","pattern","metric","category","model","stage","start","end","grain","launchGrain","compare","evidence","forecastModel","forecastGrain","profileKey","libraryTable","libraryMetric","libraryCategory","libraryStage","libraryGrain","sourceCurve","sourceHourMetric","sourceHourStage","yearWindow","similarModel","similarMode","similarDays","similarEnd","similarPeer","focusRule","breakdown","search","pageNo"];
+const routeKeys=["page","pattern","metric","category","model","stage","start","end","grain","launchGrain","compare","evidence","forecastModel","forecastGrain","profileKey","libraryTable","libraryMetric","libraryRule","studyRule","libraryGrain","sourceCurve","sourceHourMetric","sourceHourStage","yearWindow","similarModel","similarMode","similarDays","similarEnd","similarPeer","focusRule","breakdown","search","pageNo"];
 const routeDefaults={...state};
 function saveRoute(push){
   if(restoringRoute)return;
@@ -1148,7 +1199,8 @@ function restorePatternDates(){
   state.start=bounds[0];state.end=bounds[1];$("dateStart").value=state.start;$("dateEnd").value=state.end;clearDateError();refresh();return true;
 }
 function activatePattern(pattern,keepStage=false){
-  if(!Object.values(researchDomains).some(list=>list.includes(pattern)))return;
+  if(!patternDomain(pattern))return;
+  if(!keepStage)state.studyRule="";
   const same=state.page==="patterns"&&state.pattern===pattern;
   if(same){showUpdate($("patternPanels"));announce("当前已是“"+(document.querySelector('[data-pattern="'+pattern+'"]')?.textContent||pattern)+"”，可在下方选择专题或查看证据。");return;}
   const previousStage=state.stage;
@@ -1157,13 +1209,13 @@ function activatePattern(pattern,keepStage=false){
   if(!keepStage&&patternAvailable(pattern))syncPatternStage(pattern);
   domainLastPatterns.set(state.metric+"|"+patternDomain(pattern),pattern);
   cache.clear();updateFilters(false);renderRangeNotice();updatePage("patterns",false);showUpdate($("patternPanels"));saveRoute(!same);
-  window.scrollTo({top:0});
+  window.scrollTo({top:0,behavior:"instant"});
   if(state.stage!==previousStage)announce("已切换到“"+(state.stage==="小订阶段"?"小订期":state.stage)+"”阶段，保留当前车型和日期范围。");
-  else announce("已切换到“"+(document.querySelector('[data-pattern="'+pattern+'"]')?.textContent||pattern)+"”。");
+  else $("actionStatus").classList.remove("is-visible");
 }
 function bindTabs(container,selector,activate){
   container.addEventListener("keydown",event=>{
-    const buttons=[...container.querySelectorAll(selector)].filter(b=>!b.hidden&&!b.disabled);
+    const buttons=[...container.querySelectorAll(selector)].filter(b=>!b.hidden&&!b.disabled&&b.getClientRects().length);
     if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
     const index=buttons.indexOf(event.target);if(index<0)return;
     event.preventDefault();
@@ -1174,7 +1226,7 @@ function bindTabs(container,selector,activate){
 bindTabs(document.querySelector(".main-nav"),"[data-panel]",b=>updatePage(b.dataset.panel));
 bindTabs(document.querySelector(".subnav"),"[data-pattern]",b=>activatePattern(b.dataset.pattern));
 function activateDomain(domain){
-  const patterns=researchDomains[domain]||[];
+  const patterns=researchGroups().find(g=>g.key===domain)?.patterns||[];
   const remembered=domainLastPatterns.get(state.metric+"|"+domain);
   const target=patterns.includes(state.pattern)?state.pattern:patterns.includes(remembered)?remembered:patterns.find(patternAvailable)||patterns[0];
   activatePattern(target);
@@ -1194,7 +1246,7 @@ document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=
 document.querySelectorAll("[data-metric]").forEach(b=>b.addEventListener("click",()=>{
   if(b.disabled||state.metric===b.dataset.metric)return;
   metricDateWindows.set(state.metric,{start:state.start,end:state.end});
-  state.metric=b.dataset.metric;
+  state.metric=b.dataset.metric;state.studyRule="";state.libraryRule="";
   const saved=metricDateWindows.get(state.metric);if(saved){state.start=saved.start;state.end=saved.end;}
   state.profileKey="";
   if(!patternAvailable(state.pattern))state.pattern=state.metric==="小订数量"?"structure":"lags";
@@ -1209,11 +1261,11 @@ document.querySelectorAll("[data-metric]").forEach(b=>b.addEventListener("click"
 }));
 $("categoryFilter").addEventListener("change",e=>{state.category=e.target.value;state.model="__ALL__";updateFilters(false);refresh();});
 $("modelFilter").addEventListener("change",e=>{state.model=e.target.value;updateFilters(false);refresh();});
-$("stageFilter").addEventListener("change",e=>{state.stage=e.target.value;refresh();});
+$("stageFilter").addEventListener("change",e=>{state.stage=e.target.value;state.studyRule="";state.libraryRule="";refresh();});
 $("dateStart").addEventListener("change",applyDates);
 $("dateEnd").addEventListener("change",applyDates);
-$("resetFilters").addEventListener("click",()=>{metricDateWindows.clear();domainLastPatterns.clear();state.libraryGrain="__ALL__";state.metric=defaultMetric.key;state.category="__ALL__";state.model="__ALL__";state.stage="";state.start="";state.end="";state.grain="月";state.launchGrain="周";Object.assign(state,{focusRule:"",breakdown:"model",yearWindow:"28",similarModel:"",similarDays:"28",similarMode:"normalized",similarEnd:"",similarPeer:""});state.compare=false;$("trendGrain").value="月";$("launchGrain").value="周";$("compareMetrics").checked=false;$("evidenceSearch").value="";state.search="";state.pageNo=0;clearDateError();updateFilters(true);state.forecastGrain=preferredForecastGrain();$("forecastGrain").value=state.forecastGrain;state.grain=comparisons("月",state.metric).length?"月":"日";$("trendGrain").value=state.grain;if(state.page==="patterns"&&(state.pattern==="launch"||state.pattern==="holiday"))syncPatternStage(state.pattern);refresh();announce("已恢复默认口径、车型和日期范围。");});
-$("trendGrain").addEventListener("change",e=>{state.grain=e.target.value;refresh();});
+$("resetFilters").addEventListener("click",()=>{metricDateWindows.clear();domainLastPatterns.clear();state.libraryGrain="__ALL__";state.metric=defaultMetric.key;state.category="__ALL__";state.model="__ALL__";state.stage="";state.start="";state.end="";state.grain="月";state.launchGrain="周";Object.assign(state,{studyRule:"",libraryRule:"",focusRule:"",breakdown:"model",yearWindow:"28",similarModel:"",similarDays:"28",similarMode:"normalized",similarEnd:"",similarPeer:""});state.compare=false;$("trendGrain").value="月";$("launchGrain").value="周";$("compareMetrics").checked=false;$("evidenceSearch").value="";state.search="";state.pageNo=0;clearDateError();updateFilters(true);state.forecastGrain=preferredForecastGrain();$("forecastGrain").value=state.forecastGrain;state.grain=comparisons("月",state.metric).length?"月":"日";$("trendGrain").value=state.grain;if(state.page==="patterns"&&(state.pattern==="launch"||state.pattern==="holiday"))syncPatternStage(state.pattern);refresh();announce("已恢复默认口径、车型和日期范围。");});
+$("trendGrain").addEventListener("change",e=>{state.grain=e.target.value;state.studyRule="";refresh();});
 $("compareMetrics").addEventListener("change",e=>{state.compare=e.target.checked;refresh();});
 $("launchGrain").addEventListener("change",e=>{state.launchGrain=e.target.value;refresh();});
 document.querySelectorAll("[data-pattern]").forEach(b=>b.addEventListener("click",()=>activatePattern(b.dataset.pattern)));
@@ -1223,6 +1275,9 @@ $("forecastProfile").addEventListener("change",e=>{state.profileKey=e.target.val
 document.querySelectorAll('input[name="trialMode"]').forEach(x=>x.addEventListener("change",updateTrial));
 let trialTimer;["trialBase","trialDays","trialFactor"].forEach(id=>$(id).addEventListener("input",()=>{clearTimeout(trialTimer);trialTimer=setTimeout(updateTrial,120);}));
 document.querySelectorAll("[data-evidence]").forEach(b=>b.addEventListener("click",()=>{
+  if(state.evidence==="library"&&b.dataset.evidence!=="library"&&state.libraryRule){
+    state.search="";$("evidenceSearch").value="";state.libraryRule="";
+  }
   state.evidence=b.dataset.evidence;state.pageNo=0;
   document.querySelectorAll("[data-evidence]").forEach(x=>{const on=x===b;x.classList.toggle("is-active",on);x.setAttribute("aria-pressed",on?"true":"false");});
   renderEvidence();showUpdate($("evidenceTableWrap"));saveRoute(false);
@@ -1233,9 +1288,10 @@ $("nextPage").addEventListener("click",()=>{state.pageNo+=1;renderEvidence();sho
 $("exportCsv").addEventListener("click",exportCsv);
 $("allRules").addEventListener("click",()=>activatePattern(recommendedTopic()));
 $("openMethods").addEventListener("click",()=>openLibrary("coverage"));
-for(const key of ["libraryTable","libraryMetric","libraryCategory","libraryStage","libraryGrain"])$(key).addEventListener("change",e=>{
+for(const key of ["libraryTable","libraryMetric","libraryRule","libraryGrain"])$(key).addEventListener("change",e=>{
   state[key]=e.target.value;state.pageNo=0;
-  if(key==="libraryTable"){state.libraryMetric="__ALL__";state.libraryCategory="__ALL__";state.libraryStage="__ALL__";state.libraryGrain="__ALL__";state.search="";$("evidenceSearch").value="";}
+  if(key==="libraryRule"){state.search="";$("evidenceSearch").value="";}
+  if(key==="libraryTable"){state.libraryMetric="__ALL__";state.libraryRule="";state.libraryGrain="__ALL__";state.search="";$("evidenceSearch").value="";}
   renderEvidence();saveRoute(false);
 });
 let resizeTimer;window.addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>refresh(false),150);});

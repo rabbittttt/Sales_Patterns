@@ -78,3 +78,29 @@ assert.match(classifyRuleEvidence(declines,evidence).reason,/近3期误差高于
 const zeros = summarizeValidation([...multi,...["05","06","07"].map(mm => row(0,5,0,"2024-"+mm))]);
 assert.equal(zeros.recentGain,null);
 assert.match(classifyRuleEvidence(zeros,evidence).reason,/近3期实绩合计为零/);
+
+const {scenarioInput,scenarioValue}=context;
+const sample={method:"时间滚动",status:"有效",train_end:"2025-01-05",start:"2025-01-06",end:"2025-01-12",
+  baseline:700,factor:.75,prediction:525};
+for(const [id,change,expected] of [
+  ["week",{end:"2025-01-07",baseline:200},150],["monthEnd",{},525],
+  ["month",{end:"2025-02-02",baseline:2800},2100],
+  ["firstWeek",{end:"2025-01-10",baseline:500},375],
+  ["launch",{},525],["launchEnd",{},525],["handoff",{},525],
+  ["presale",{baseline:.1,denominator:250,opening:100,factor:.25},400],
+  ["conversion",{baseline:.2,factor:.1,denominator:250},.3],
+  ["cancellation",{baseline:.9,factor:.2,denominator:250},1]
+]){
+  const input=scenarioInput(id,{...sample,...change});
+  assert.ok(input,id);
+  assert.ok(Math.abs(scenarioValue(input.kind,input.base,input.factor,input.days)-expected)<1e-10,id);
+}
+for(const id of ["handoffCross","holiday","quarterEnd","day","year"])assert.equal(scenarioInput(id,sample),null);
+for(const patch of [{train_end:sample.start},{method:"整车留出"},{status:"缺日"},{factor:null},{baseline:0}]){
+  assert.equal(scenarioInput("launch",{...sample,...patch}),null);
+}
+assert.equal(scenarioInput("presale",{...sample,denominator:10,opening:2,factor:0}),null);
+assert.equal(scenarioInput("conversion",{...sample,denominator:0,baseline:.1}),null);
+assert.equal(scenarioValue("share",100,0),null);
+assert.equal(scenarioValue("rate",1.2,.1),null);
+assert.equal(scenarioValue("daily",0,1,7),0);

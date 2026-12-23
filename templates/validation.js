@@ -23,13 +23,9 @@ const comparisonTopics=new Set(["day","adjacentWeek","year"]);
 // Two-sided controls include later observations: they explain history but are never rolled forward.
 const explanatoryTopics=new Set(["quarterEnd","holiday"]);
 const launchWeekTopics=new Set(["launch","launchEnd","handoff","handoffCross"]);
-// Each group answers one forecasting question; rows keep a fixed order so scopes stay comparable.
-const candidateGroups=[
-  {label:"日历节奏",note:"把周、月、季和节假日的总量拆到具体日期，或校正日历效应",ids:["week","monthEnd","quarterEnd","holiday"]},
-  {label:"上市与阶段",note:"按上市后天数和阶段边界外推首日、首周与首销收官",ids:["launch","firstWeek","launchEnd","handoff","handoffCross","presale"]},
-  {label:"相邻周期惯性",note:"上一期水平直接外推下一期，常作简单基准",ids:["month","day","adjacentWeek","year"]},
-  {label:"独立比例专题 · 同批小订为分母",note:"",ids:["conversion","cancellation"]}
-];
+function ruleId(row){
+  return row.rule_id||Object.keys(topics).find(id=>topics[id][0]===row.rule);
+}
 const topicUse={
   week:"周内拆分：周末日均 ≈ 工作日日均 × 典型值",
   monthEnd:"月内拆分：月末7天日均 ≈ 月前段日均 × 典型值",
@@ -41,9 +37,9 @@ const topicUse={
   launchEnd:"收官外推：首销末周总量 ≈ 前一周总量 × 典型值",
   handoff:"阶段衔接：平销首周总量 ≈ 首销末周总量 × 典型值",
   handoffCross:"首销与平销取自不同源表，口径可能不同；单独参考，不与同来源合并",
-  presale:"小订进度：首日约完成全期的典型份额",
-  conversion:"同批小订分母的转化进度参考",
-  cancellation:"同批小订分母的退订进度参考",
+  presale:"全期小订量 ≈ 首日量 ÷ 首日份额，验证对象为份额",
+  conversion:"同批小订 · D1 累计转化率 + 历史 D1 至 D7 增量",
+  cancellation:"同批小订 · D1 累计退订率 + 历史 D1 至 D7 增量",
   day:"相邻日惯性，作简单基准对照",
   adjacentWeek:"相邻周惯性，作简单基准对照",
   year:"相邻年惯性，作简单基准对照"
@@ -129,7 +125,7 @@ function validationCandidates(){
   ids.push("month");
   if(state.metric==="小订数量")ids.push("firstWeek","presale");
   if(state.stage==="首销"||state.stage==="首销及平销"){
-    const crossSource=(result.launch_handoffs||[]).some(r=>r.metric===state.metric&&r.source_relation==="跨来源");
+    const crossSource=(result.launch_handoffs||[]).some(r=>r.metric===state.metric&&modelInScope(r)&&(r.source_relation7||r.source_relation)==="跨来源");
     ids.unshift("launch","firstWeek","launchEnd","handoff",...(crossSource?["handoffCross"]:[]));
     if(state.metric==="留存大定"&&state.stage==="首销")ids.push("conversion","cancellation");
   }
@@ -137,7 +133,7 @@ function validationCandidates(){
   return ids.map(id=>{
     const [title,topicPattern,label,unavailable,grain]=topics[id];
     const pattern=id==="firstWeek"&&state.metric==="小订数量"?"structure":topicPattern;
-    const pool=samples.filter(r=>r.rule===title);
+    const pool=samples.filter(r=>ruleId(r)===id);
     const rolling=pool.filter(r=>r.method==="时间滚动");
     const stats=summarizeValidation(rolling);
     const other=summarizeValidation(pool.filter(r=>r.method==="整车留出"));
@@ -146,9 +142,11 @@ function validationCandidates(){
     const records=historicalSamples(id,rolling);
     const finding=records.length?{title,pattern,...describeComparison(records,ratio)}:null;
     const reason=explanatory&&finding?"对照含事后观测，只解释历史":comparisonTopics.has(id)&&finding?"仅比较相邻完整周期":example?.status||unavailable;
-    const assessment=classifyRuleEvidence(stats,other,{hasHistory:!!finding,
+    let assessment=classifyRuleEvidence(stats,other,{hasHistory:!!finding,
       hasRows:rolling.length>0,reason,unit:ratio?"比例":"台"});
-    return {id,title,pattern,label,grain,stats,other,example,ratio,finding,assessment,explanatory,
+    if(id==="handoffCross"&&stats.gain!==null)
+      assessment={key:"descriptive",label:"跨来源参考",reason:"首销与平销来源不同，增益仅供核对",rank:3};
+    return {id,title,pattern,label,grain,rolling,stats,other,example,ratio,finding,assessment,explanatory,
       use:topicUse[id]||"",unit:periodUnits[id]||"期",
       auxiliary:supplementaryTopics.has(id),historical:comparisonTopics.has(id)||explanatory};
   }).sort((a,b)=>Number(a.auxiliary)-Number(b.auxiliary)||a.assessment.rank-b.assessment.rank||
@@ -167,13 +165,17 @@ function action(parent,text,fn,cls="text-button"){
   button.addEventListener("click",fn);return button;
 }
 function openStudy(r){
+  state.focusRule=state.studyRule=r.id;
   if(r.grain){state.grain=r.grain;$("trendGrain").value=r.grain;}
   if(r.id==="launch"){state.launchGrain="周";$("launchGrain").value="周";}
   if(r.auxiliary)state.sourceCurve=r.id==="conversion"?"累计小订转化率":"首销期累计退订率";
   if(r.id==="presale")state.sourceCurve="小订累计完成度";
-  activatePattern(r.pattern,r.id==="launch");
+  activatePattern(r.pattern,true);
 }
 function openScore(r){
+  state.focusRule=state.studyRule=r.id;
+  // Joint launch charts contain two stages. These activity rules are scored at launch.
+  if(state.stage==="首销及平销")state.stage="首销";
   updatePage("forecast");
   const node=$("validation-"+r.id);
   if(!node)return;
@@ -337,24 +339,25 @@ function renderRuleFindings(){
   const c=$("ruleFindings");clear(c);
   const candidates=validationCandidates();
   renderDiscovery(candidates);
-  const main=candidates.filter(r=>!r.auxiliary&&!r.historical);
+  const main=candidates.filter(r=>!r.historical);
   const scored=main.filter(r=>r.stats.gain!==null);
   const supported=scored.filter(r=>r.assessment.key==="supported");
   $("ruleScopeNote").textContent="可验证 "+scored.length+" / "+main.length+" 条预设规律 · 多期改善 "+supported.length+" 条 · 事后滚动重算";
   const valid=candidates.filter(r=>r.finding||r.stats.n);
   const chosen=$("discovery").querySelector("select")?.value;
-  for(const group of candidateGroups){
+  for(const group of researchGroups()){
     const list=group.ids.map(id=>valid.find(r=>r.id===id)).filter(Boolean);
     if(!list.length)continue;
     const head=el("div","group-head",null,c);
     el("h3","group-label",group.label,head);
-    if(group.note)el("span","group-note",group.note,head);
+    if(group.key==="orders")el("span","group-note","独立比例专题 · 同批小订为分母",head);
     const grid=el("div","findings-grid",null,c);
     const labels=el("div","finding-row finding-labels",null,grid);
     for(const label of ["规律","典型值","方向一致","中间50%区间","样本","验证结果",""])el("span","",label,labels);
     for(const row of list){
       const f=row.finding,s=f?.stats;
       const line=el("div","finding-row",null,grid);
+      line.dataset.rule=row.id;
       const name=el("div","rule-cell",null,line);
       const title=action(name,row.label,()=>f&&!row.auxiliary?focusFinding(row.id):openStudy(row),"rule-name");
       if(row.use)el("span","rule-use",row.use,name);
@@ -395,26 +398,31 @@ function showUnavailable(node,list){
   for(const r of list){
     const line=el("div","pending-row",null,details);
     action(line,r.label,()=>openStudy(r));el("span","",r.assessment.reason,line);
-    if(r.example)action(line,"核对记录",()=>openValidationEvidence(r.title));
+    if(r.example)action(line,"核对记录",()=>openRuleEvidence(r));
   }
 }
 
 function validationReference(row){
   return [row.rule,row.model,row.start,row.method,row.cycle,row.source].join(" · ");
 }
-function openValidationEvidence(title){
-  openLibrary("ruleValidation");
-  state.search=title;$("evidenceSearch").value=title;
-  renderEvidence();saveRoute(false);
+function openRuleEvidence(r,worst=null){
+  const table={quarterEnd:"quarterEnd",holiday:"holidays",week:"weekly",monthEnd:"monthly"};
+  if(!r.example&&(r.grain||table[r.id])){
+    openLibrary(r.grain?"comparisons":table[r.id],"","",r.grain);
+    return;
+  }
+  openLibrary("ruleValidation",r.id,worst?validationReference(worst):"");
+}
+function renderRuleValidationScope(group,ratio){
+  return group.label+" · "+(ratio?"比例绝对误差降幅":"WAPE 降幅");
 }
 function renderRuleValidation(){
   const root=$("ruleValidation");clear(root);
   const candidates=validationCandidates().filter(r=>!r.historical);
-  const main=candidates.filter(r=>!r.auxiliary);
-  const count=main.filter(r=>r.stats.gain!==null).length;
+  const count=candidates.filter(r=>r.stats.gain!==null).length;
   const head=el("div","card-heading",null,root);
   el("h2","","候选规律验证",head);
-  el("span","summary-count","可验证 "+count+" / "+main.length+" 条 · 事后滚动重算",head);
+  el("span","summary-count","可验证 "+count+" / "+candidates.length+" 条 · 事后滚动重算",head);
   function scoreGroup(list,label){
     if(!list.length)return;
     if(label)el("h3","group-label",label,root);
@@ -423,6 +431,16 @@ function renderRuleValidation(){
       const detail=el("details","score-row",null,root);
       const row=el("summary","score-line",null,detail);
       row.id="validation-"+r.id;
+      detail.open=state.studyRule===r.id;
+      detail.addEventListener("toggle",()=>{
+        if(!detail.isConnected||state.page!=="forecast")return;
+        if(detail.open)state.studyRule=r.id;
+        else{
+          if(state.studyRule===r.id)state.studyRule="";
+          if(detail.contains($("trialCard")))resetTrial();
+        }
+        saveRoute(false);
+      });
       const name=el("span","score-name",null,row);
       el("strong","",r.label,name);
       ruleState(name,r);
@@ -449,20 +467,24 @@ function renderRuleValidation(){
       }
       if(r.example?.basis)el("p","",r.example.basis+" · "+s.models+" 款验证车型",extra);
       const links=el("div","score-links",null,extra);
-      if(r.example)action(links,"验证样本与基准 →",()=>openValidationEvidence(r.title));
+      if(r.example)action(links,"验证样本与基准 →",()=>openRuleEvidence(r));
+      renderTrialAction(links,r);
       action(links,"查看历史对照",()=>openStudy(r));
       if(w){
         const loss=Math.abs(w.prediction-w.actual)-Math.abs(w.baseline-w.actual);
         action(links,"最大反例 · "+w.model+" · "+w.start+" · 误差增加 "+(r.ratio?pointsText(loss):fmtNum(loss)+" 台"),
-          ()=>openValidationEvidence(validationReference(w)),"text-button counterexample");
+          ()=>openRuleEvidence(r,w),"text-button counterexample");
       }else if(s.gain!==null)el("span","","无反例",links);
     }
   }
-  scoreGroup(main.filter(r=>r.stats.gain!==null&&!r.ratio),"数量 · WAPE 降幅");
-  scoreGroup(main.filter(r=>r.stats.gain!==null&&r.ratio),"比例 · 平均绝对误差降幅");
-  scoreGroup(main.filter(r=>r.stats.gain===null&&r.finding),"仅有历史观察");
-  scoreGroup(candidates.filter(r=>r.auxiliary&&(r.stats.gain!==null||r.finding)),"独立专题 · 同批小订为分母，按比例误差验证");
-  showUnavailable(root,candidates.filter(r=>!r.finding&&r.stats.gain===null));
+  for(const group of researchGroups()){
+    for(const ratio of [false,true]){
+      const list=candidates.filter(r=>group.ids.includes(r.id)&&r.ratio===ratio&&(r.finding||r.stats.n));
+      list.sort((a,b)=>(b.stats.gain??-Infinity)-(a.stats.gain??-Infinity));
+      scoreGroup(list,renderRuleValidationScope(group,ratio));
+    }
+  }
+  showUnavailable(root,candidates.filter(r=>!r.finding&&!r.stats.n));
   const method=el("details","study-method",null,root);
   el("summary","","样本外增益与判断标准",method);
   el("p","","增益 = 简单基准误差 − 同一批样本的规律误差，偏差为预测减实绩。数量按 WAPE，比例按百分点绝对误差，两类分开比较。",method);

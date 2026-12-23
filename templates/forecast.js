@@ -5,7 +5,7 @@ function preferredForecastGrain(){
   return ["月","周","日"].find(g=>available.has(g))||"日";
 }
 function forecastEligibleModels(){
-  const base=matchingRows(rows,state.metric,false).map(r=>String(r.model));
+  const base=matchingRows(rows,state.metric,true).map(r=>String(r.model));
   return unique(base).sort((a,b)=>a.localeCompare(b,"zh-CN"));
 }
 function profileId(p){return [p.model,p.metric,p.stage,p.cycle,p.source,p.grain,p.cutoff||p.as_of,p.target_start,p.target_end].join("|");}
@@ -119,9 +119,19 @@ function renderBacktest(profile, evaluation) {
   table.insertBefore(info,table.firstChild);
 }
 function renderForecast() {
+  // Park the shared form before replacing score rows. Resize must not lose edits.
+  parkTrial();
   renderRuleValidation();
   const profile=fillForecastControls();
   const evaluation=profile?scoreBacktests(profile):null;
+  $("profileScope").textContent="局部回测 · "+(state.model==="__ALL__"?"当前范围内单选车型":state.model)+" · 按"+state.forecastGrain+" · 日期限定验证目标";
+  $("forecastModel").disabled=state.model!=="__ALL__"||!state.forecastModel;
+  syncTrialScope(profile);
+  if(linkedTrial?.rule){
+    const host=$("validation-"+linkedTrial.rule)?.closest("details[open]")?.querySelector(".score-detail");
+    if(host)host.appendChild($("trialCard"));
+    else resetTrial();
+  }
   const kpis=$("forecastKpis");clear(kpis);
   const empty=$("forecastEmpty");empty.hidden=true;
   if(profile){
@@ -157,36 +167,131 @@ function renderForecast() {
   }else{
     ["目标周期","基准","规则估计","所选窗 WAPE / 基准"].forEach(x=>{const c=el("div","forecast-kpi",null,kpis);el("span","",x,c);el("strong","","—",c);});
     $("forecastProfileNote").textContent=state.forecastModel?"当前车型、口径、阶段与周期没有完全匹配的预测画像；不借用其他车型或阶段。":"该口径与阶段没有可用于回测的车型。";
-    emptyBox(empty,"暂无可匹配的历史预测画像","可用右侧试算输入自己的可比日均或上期量，再选择一个倍率。");
-    empty.hidden=false;
+
   }
   renderBacktest(profile,evaluation);
   updateTrial();
 }
-function updateTrial(){
-  const mode=document.querySelector('input[name="trialMode"]:checked').value;
-  const daily=mode==="daily";
-  $("trialDaysField").hidden=!daily;
-  $("trialBaseLabel").textContent=daily?"参考日均（辆 / 日）":"上期总量（辆）";
-  $("trialFactorLabel").textContent=daily?"日均倍率":"总量倍率";
-  const ids=daily?["trialBase","trialFactor","trialDays"]:["trialBase","trialFactor"];
-  const labels={trialBase:"基准",trialFactor:"倍率",trialDays:"预测天数"};
-  let error="",missing=false;
-  for(const id of ["trialBase","trialFactor","trialDays"]){
-    const input=$(id); input.removeAttribute("aria-invalid");
-    if(!ids.includes(id))continue;
-    const blank=input.value.trim()===""; const value=Number(input.value);
-    const invalid=input.validity.badInput || (!blank&&(!Number.isFinite(value)||value<0||(id==="trialDays"&&(!Number.isInteger(value)||value<1))));
-    if(invalid){input.setAttribute("aria-invalid","true");error=error||labels[id]+(id==="trialDays"?"必须是大于等于1的整数。":"必须是有限的非负数。");}
-    if(blank){missing=true;if(input.validity.badInput)error=error||labels[id]+"请输入有效数字。";}
+let linkedTrial=null;
+function trialScope(){
+  return JSON.stringify([state.metric,state.category,state.model,state.stage,state.start,state.end]);
+}
+function parkTrial(){
+  const aside=document.querySelector(".forecast-aside");
+  if(!aside.contains($("trialCard")))aside.appendChild($("trialCard"));
+}
+function resetTrial(){
+  parkTrial();
+  linkedTrial=null;
+  clear($("trialContext"));
+  $("trialContext").hidden=$("trialReset").hidden=true;
+  $("trialModes").hidden=false;
+  $("trialBase").value="";$("trialFactor").value="1";$("trialDays").value="30";
+  $("trialDays").readOnly=false;
+  document.querySelector('input[name="trialMode"][value="daily"]').checked=true;
+  $("trialFoot").textContent="单一倍率情景值 · 不叠加历史系数";
+  updateTrial();
+}
+$("trialReset").addEventListener("click",()=>{resetTrial();showTrial();});
+function showTrial(){
+  updateTrial();
+  $("trialCard").scrollIntoView({block:"center",behavior:"instant"});
+  $("trialBase").focus({preventScroll:true});
+  showUpdate($("trialResult"));
+}
+function syncTrialScope(profile){
+  if(linkedTrial&&(linkedTrial.scope!==trialScope()||
+     (linkedTrial.profile&&linkedTrial.profile!==state.profileKey)))resetTrial();
+  const cutoff=profile&&profileDisplayCutoff(profile);
+  const button=$("tryProfile");
+  button.hidden=!(profile&&cutoff>=state.start&&cutoff<=state.end&&profile.target_start&&profile.target_end&&
+    profile.status!=="no_complete_target_period"&&Number.isFinite(profile.baseline)&&profile.baseline>=0);
+  button.onclick=button.hidden?null:()=>{
+    resetTrial();
+    linkedTrial={scope:trialScope(),profile:state.profileKey,kind:"period",target:"目标期总量",baseLabel:"单车型基准（辆）"};
+    $("trialContext").textContent=profile.model+" · "+profile.target_start+" 至 "+profile.target_end+" · "+profile.source;
+    $("trialContext").hidden=$("trialReset").hidden=false;
+    $("trialModes").hidden=true;
+    $("trialBase").value=profile.baseline;
+    showTrial();
+  };
+}
+function renderTrialAction(links,r){
+  if(r.id==="handoffCross"){
+    el("span","","跨来源 · 不带入试算",links);return;
   }
-  const out=$("trialResult"),errorNode=$("trialError");clear(out);el("span","","单一倍率试算",out);
-  const base=Number($("trialBase").value),factor=Number($("trialFactor").value),days=Number($("trialDays").value);
-  const total=daily?base*factor*days:base*factor;
+  if(r.stats.gain===null)return;
+  const cases=r.rolling.map(row=>({row,input:scenarioInput(r.id,row)}))
+    .filter(c=>c.input).sort((a,b)=>b.row.start.localeCompare(a.row.start)||a.row.model.localeCompare(b.row.model));
+  if(!cases.length)return;
+  const supported=r.assessment.key==="supported";
+  action(links,supported?"带入试算":"复核历史计算",()=>{
+    resetTrial();
+    links.parentNode.appendChild($("trialCard"));
+    state.studyRule=r.id;saveRoute(false);
+    const context=$("trialContext");clear(context);
+    context.hidden=$("trialReset").hidden=false;$("trialModes").hidden=true;
+    el("strong","",r.label+" · "+r.assessment.label,context);
+    const picker=el("select","",null,context);
+    picker.setAttribute("aria-label","滚动验证样本");
+    setOptions(picker,cases.map(({row},i)=>({label:row.model+" · "+row.start+" 至 "+row.end+" · "+row.cycle+" · "+row.source,value:i})),0);
+    const info=el("span","",null,context);
+    function selectCase(){
+      const {row,input}=cases[Number(picker.value)];
+      linkedTrial={...input,scope:trialScope(),rule:r.id,review:!supported};
+      picker.title=picker.selectedOptions[0].textContent;
+      info.textContent=metricName(state.metric)+" · "+row.stage+" · 训练至 "+row.train_end+" · "+row.source+
+        (input.kind==="rate"?" · 同批小订 "+fmtNum(row.denominator)+" 辆":"");
+      $("trialDays").readOnly=true;
+      $("trialDays").value=input.days||1;
+      const display=n=>String(Number(n.toPrecision(8)));
+      $("trialBase").value=display(input.kind==="rate"?input.base*100:input.base);
+      $("trialFactor").value=display(["rate","share"].includes(input.kind)?input.factor*100:input.factor);
+      linkedTrial.initialBase=$("trialBase").value;
+      linkedTrial.initialFactor=$("trialFactor").value;
+      $("trialFoot").textContent=(supported?"历史滚动参数 · 单条情景，未叠加其他规律":"仅复核历史样本 · "+r.assessment.reason)+
+        (input.kind==="share"?" · 验证对象为首日份额，全期反推量未经验证":"");
+      updateTrial();
+    }
+    picker.addEventListener("change",selectCase);selectCase();showTrial();
+  },"text-button trial-action");
+}
+function updateTrial(){
+  const t=linkedTrial;
+  const kind=t?.kind||document.querySelector('input[name="trialMode"]:checked').value;
+  const daily=kind==="daily",rate=kind==="rate",share=kind==="share";
+  $("trialDaysField").hidden=!daily;
+  $("trialBaseLabel").textContent=t?.baseLabel||(daily?"参考日均（辆 / 日）":"上期总量（辆）");
+  $("trialFactorLabel").textContent=share?"首日份额（%）":rate?"D1 至 D7 增量（百分点）":daily?"日均倍率":"总量倍率";
+  $("trialOperator").textContent=share?"÷":rate?"+":"×";
+  const base=$("trialBase"),factor=$("trialFactor"),days=$("trialDays");
+  const ids=daily?[base,factor,days]:[base,factor];
+  let error="",missing=false;
+  for(const input of [base,factor,days]){
+    input.removeAttribute("aria-invalid");
+    if(input!==days)input.readOnly=!!t?.review;
+    if(!ids.includes(input))continue;
+    const value=Number(input.value);
+    const percentage=rate||(share&&input===factor);
+    const invalid=input.validity.badInput||input.value!==""&&(!Number.isFinite(value)||value<0||
+      (input===days&&(!Number.isInteger(value)||value<1))||(percentage&&value>100)||(share&&input===factor&&value===0));
+    if(invalid){
+      input.setAttribute("aria-invalid","true");
+      error=error||(input===days?"预测天数必须是正整数。":percentage?share?"首日份额须大于 0 且不超过 100%。":"累计率与增量须在 0 至 100 之间。":input===factor?"倍率必须是有限的非负数。":"基准必须是有限的非负数。");
+    }
+    missing||=input.value==="";
+  }
+  const out=$("trialResult"),errorNode=$("trialError");clear(out);
+  el("span","",t?.target||"单一倍率试算",out);
+  const b=base.value===t?.initialBase?t.base:Number(base.value)/(rate?100:1);
+  const f=factor.value===t?.initialFactor?t.factor:Number(factor.value)/(share||rate?100:1);
+  const total=scenarioValue(kind,b,f,Number(days.value));
   if(!missing&&!error&&!Number.isFinite(total))error="数值过大，请调小基准、倍率或天数。";
   errorNode.textContent=error;errorNode.hidden=!error;
   out.classList.toggle("is-invalid",Boolean(error));
-  if(error||missing){el("strong","","—",out);el("small","",error?"请修正标出的输入后继续。":"填写基准、倍率"+(daily?"和整数天数":"")+"后显示试算结果。",out);return;}
-  el("strong","",fmtNum(total)+" 辆",out);showUpdate(out);
-  el("small","",daily?fmtNum(base)+" × "+fmtNum(factor)+" × "+fmtNum(days)+"天":"上期总量 "+fmtNum(base)+" × 总量倍率 "+fmtNum(factor),out);
+  if(error||missing){el("strong","","—",out);return;}
+  el("strong","",rate?fmtPct(total):fmtNum(total)+" 辆",out);showUpdate(out);
+  const formula=rate?fmtPct(b)+" + "+fmtNum(f*100)+" 个百分点（上限 100%）":
+    share?fmtNum(b)+" ÷ "+fmtPct(f):fmtNum(b)+" × "+Number(f.toPrecision(6))+(daily?" × "+days.value+" 天":"");
+  el("small","",formula,out);
 }

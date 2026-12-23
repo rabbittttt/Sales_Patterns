@@ -153,6 +153,48 @@ async function ensureFiltersOpen(page) {
     assert.doesNotMatch(await study.locator("#ruleFindings").innerText(),/D7|退订|小转大/);
     await study.close();
 
+    // A second rule shares the launch topic. Links must keep the clicked rule and its own history.
+    const route=await context.newPage();
+    const example=structuredClone(fixture);
+    example.results.rule_validation=[];
+    for(let i=9;i<=28;i++)example.series.push({...example.series.find(r=>r.metric==="留存大定"),date:date(i),value:50});
+    example.meta.date_end=date(28);
+    for(const [id,rule,factor] of [["launch","首销第2周是首周的多少？",.75],["launchEnd","首销末周是前一周的多少？",.5]]){
+      for(let i=0;i<4;i++)for(const method of ["时间滚动","整车留出"]){
+        example.results.rule_validation.push({rule_id:id,rule,model:models[i%2],metric:"留存大定",stage:"首销",cycle:"批"+i,source:"同源",
+          start:date(8+4*i),end:date(14+4*i),period:date(8+4*i),method,unit:"台",train_end:"2025-01-31",status:"有效",factor,
+          actual:100*factor,baseline:100,prediction:100*factor});
+      }
+    }
+    await route.addInitScript(input=>Object.defineProperty(window,"PATTERNS_DATA",{configurable:true,get:()=>input,set:()=>{}}),example);
+    for(const width of [1440,390]){
+      await route.setViewportSize({width,height:850});
+      await route.goto(url+"#page=patterns&metric=留存大定&pattern=launch&stage=首销及平销");
+      await route.locator('#patternFinding [data-rule="launchEnd"]').getByText("查看验证 →").click();
+      assert.equal(await route.locator("#stageFilter").inputValue(),"首销");
+      const opened=route.locator(".score-row[open]");
+      assert.equal(await opened.locator("summary").getAttribute("id"),"validation-launchEnd");
+      await opened.locator(".trial-action").click();
+      assert.match(await opened.locator("#trialResult").innerText(),/50 辆/);
+      assert.ok(await route.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await route.locator("#trialBase").fill("200");
+      await route.waitForFunction(()=>document.querySelector("#trialResult").innerText.includes("100 辆"));
+      await opened.getByText("验证样本与基准 →").click();
+      assert.equal(await route.locator("#libraryRule").inputValue(),"launchEnd");
+      assert.equal(await route.locator("#libraryTable optgroup").count(),6);
+      assert.equal(await route.locator("#libraryTable option").count(),28);
+      assert.doesNotMatch(await route.locator("#evidenceTableWrap").innerText(),/首销第2周/);
+      assert.match(await route.locator("#evidenceTableWrap").innerText(),/首销末周是前一周/);
+      assert.ok(await route.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await route.goBack();
+      await route.locator(".score-row[open]").getByText("查看历史对照").click();
+      assert.equal(await route.locator("#patternFinding .is-target").getAttribute("data-rule"),"launchEnd");
+      await route.locator("#nav-forecast").click();
+      await route.locator('[data-metric="交车锁单"]').evaluate(b=>b.click());
+      assert.equal(await route.locator("#trialBase").inputValue(),"");
+    }
+    await route.close();
+
     assert.equal(await page.locator("[data-metric]").count(), 3);
     assert.deepEqual(await page.locator("[data-metric]").allTextContents(), ["小订", "留存大定", "锁单"]);
 
@@ -183,19 +225,21 @@ async function ensureFiltersOpen(page) {
     assert.equal(await page.locator("#modelFilter").inputValue(), "研究车型B");
 
     await page.locator("#nav-patterns").click();
-    for (const domain of ["calendar", "lifecycle", "orders"]) assert.equal(await page.locator("#domain-" + domain).isDisabled(), false, domain + " research domain should remain enterable");
+    for (const domain of ["calendar", "cycles", "lifecycle", "orders"]) assert.equal(await page.locator("#domain-" + domain).isDisabled(), false, domain + " research domain should remain enterable");
     await page.locator("#domain-calendar").click();
     await page.locator("#pattern-week").click();
     assert.equal(await page.locator("#pattern-week").getAttribute("aria-selected"), "true");
     await page.locator("#domain-lifecycle").click();
     assert.equal(await page.locator("#domain-lifecycle").getAttribute("aria-selected"), "true");
+    await page.locator("#domain-orders").click();
     await page.locator("#pattern-hourly").click();
     assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("pattern"), "hourly");
     await page.locator("#domain-calendar").click();
     assert.equal(await page.locator("#pattern-week").getAttribute("aria-selected"), "true", "calendar domain should remember its last topic");
     await page.locator("#domain-orders").click();
     assert.equal(await page.locator("#domain-orders").getAttribute("aria-selected"), "true");
-    assert.match(await page.locator("#patternPanels").innerText(), /小订|不适用/, "an unavailable order topic must explain its scope instead of silently disabling the domain");
+    assert.equal(await page.locator("#pattern-hourly").getAttribute("aria-selected"),"true","小订口径下订单关系使用分时节奏");
+    assert.equal(await page.locator("#pattern-lags").isVisible(),false,"小订不适用锁单滞后");
     await page.reload();
     assert.equal(await page.locator("#domain-orders").getAttribute("aria-selected"), "true");
     await page.locator('[data-metric="留存大定"]').click();
@@ -255,7 +299,7 @@ async function ensureFiltersOpen(page) {
     });
     assert.ok(launchEvidence.length > 0 && launchEvidence.every(grain => grain === "月"));
 
-    await page.locator("#nav-patterns").click(); await page.locator("#domain-calendar").click(); await page.locator("#pattern-cycles").click();
+    await page.locator("#nav-patterns").click(); await page.locator("#domain-cycles").click(); await page.locator("#pattern-cycles").click();
     await page.locator("#stageFilter").selectOption("首销");
     await page.locator("#trendGrain").selectOption("周");
     await page.getByRole("button", {name: "核对本专题证据"}).click();
@@ -304,6 +348,7 @@ async function ensureFiltersOpen(page) {
     await page.locator('[data-metric="小订数量"]').click();
     await page.locator("#pattern-structure").click();
     assert.doesNotMatch(await page.locator("#patternPanels").innerText(), /999/, "未知日期曲线不能进入图表统计");
+    await page.locator("#domain-orders").click();
     await page.locator("#pattern-hourly").click();
     await page.locator('[data-metric="交车锁单"]').click();
     assert.equal(await page.locator("#patternPanels .pattern-card").first().locator(".data-table tbody tr").count(), 24);
